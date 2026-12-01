@@ -220,7 +220,7 @@ function cleanAgent(value, knownAgents) {
   const closing = object(value.closing) && Number.isInteger(value.closing.step) && value.closing.step >= 1 && value.closing.step <= 4
     ? { step: value.closing.step, blocked_reason: text(value.closing.blocked_reason, 300), ...(owns(value.closing, 'memory') ? { memory: cleanMemory(value.closing.memory) } : {}) } : null;
   return {
-    id: value.id, family: ['claude', 'codex'].includes(value.family) ? value.family : 'unknown',
+    id: value.id, family: ['claude', 'codex', 'antigravity'].includes(value.family) ? value.family : 'unknown',
     title: text(value.title, 200), stage: Number.isInteger(value.stage) && value.stage >= 0 && value.stage <= 5 ? value.stage : 0,
     status: STATUSES.has(value.status) ? value.status : 'idle',
     issue: text(value.issue, 80) || null, closing, tooltip_addr: null, nav: navigation(value.nav, 'pane_id'),

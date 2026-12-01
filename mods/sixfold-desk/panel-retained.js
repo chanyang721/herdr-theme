@@ -13,7 +13,7 @@ import {issuePopover,alertedGroup} from './task-issues-view.js';
 import {issueScopeData,issueCacheLabel,parseTimelineFeed,spaceWithTimeline,rowStatus,milestoneSource,fromLedger} from './task-issue-state.js';
 import {ensure,cached,waiting,checkCaches,anyWaiting,CACHE_POLL_MS,LOOK_POLL_MS} from './linear-cache.js';
 import {statusIndex,teamStatuses,statusFilters,filterRows,foldedCount,milestoneList,detailData,issueLedger,issueTree} from './issue-model.js';
-import {nativeTaskSpace,hostedTaskLayout,panelWidthClass} from './panel-host.js';
+import {nativeTaskSpace,hostedTaskLayout,panelWidthClass,mergeLiveAntigravity} from './panel-host.js';
 import {motionEnabled,motionToggled,motionLabel} from './motion.js';
 import {loadStartConfigStatus,runStart,startGuarded,startGuardLeft,startGuardsOf} from './issue-start.js';
 import {startPick,startSignature} from './issue-start-model.js';
@@ -115,7 +115,7 @@ class PanelRoot extends View{
   }
 }
 
-export function createRetainedPanel(cx,{macTitlebar=false,onClassic=null,onDispose=null,onIssueRequest=null,embedded=false,onHostChange=null,schedule=fn=>fn(),cardAlerts=null,slackAlerts=null,cardBadges=null,spaceUnread=null}={}){
+export function createRetainedPanel(cx,{macTitlebar=false,onClassic=null,onDispose=null,onIssueRequest=null,embedded=false,onHostChange=null,schedule=fn=>fn(),cardAlerts=null,slackAlerts=null,cardBadges=null,spaceUnread=null,liveAgents=()=>[]}={}){
   const prune=()=>{
   for(const previous of [...registry.values()]){
     let retired=previous.protocol!=='2';try{retired||=previous.life?.is_done()===true;}catch{retired=true;}
@@ -598,13 +598,15 @@ export function createRetainedPanel(cx,{macTitlebar=false,onClassic=null,onDispo
     }
     const themeChanged=nextTheme!==c.themeKey;
     if(themeChanged){c.themeKey=nextTheme;c.themeRevision=(c.themeRevision||0)+1;}
+    const nativeSpaces=spaces();
+    const display=mergeLiveAntigravity(input,nativeSpaces,liveAgents());
     c.motion=c.visible&&c.hostVisible&&c.enabled&&motionEnabled(shared)&&input.reduced_motion!==true;
     c.events=panelEventStates(input,Date.now(),{previous:c.events,motion:c.motion});
-    c.projection=projectPanelFeed(input,c.projection,{includeClosedIds:new Set(c.events.tags.keys()),expandedIssueSpaces:c.expandedIssueSpaces,expandedParents:c.expandedParents});
+    c.projection=projectPanelFeed(display,c.projection,{includeClosedIds:new Set(c.events.tags.keys()),expandedIssueSpaces:c.expandedIssueSpaces,expandedParents:c.expandedParents});
     c.stats.projections.push(c.projection.stats);if(c.stats.projections.length>32)c.stats.projections.shift();
     c.feed=c.projection.feed;
     const briefAt=briefRows(c,c.feed,c.motion,c.now);
-    const native=panelSpaces(c.feed,spaces());c.spaceMap=new Map(native.map(space=>[space.id,space]));
+    const native=panelSpaces(c.feed,nativeSpaces);c.spaceMap=new Map(native.map(space=>[space.id,space]));
     c.agentSpaces=new Map(native.flatMap(space=>space.agents.map(agent=>[agent.id,space])));
     c.rowMeta=new Map([...c.projection.groups.values()].flatMap(group=>[...group.rowMeta]));
     c.names=new Map(c.feed.computers.map(computer=>[computer.id,computer.name]));

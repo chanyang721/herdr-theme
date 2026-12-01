@@ -26,6 +26,40 @@ export function nativeTaskSpace(feed, nativeSpace) {
   return matches.length===1?matches[0]:null;
 }
 
+export const isAntigravity = agent => agent.program?.key==='antigravity' || agent.app==='antigravity';
+export const antigravityTitle = (title,address) =>
+  !title||title===address||title===address?.split('/').pop()?'Antigravity':title;
+
+// Show the native terminal when the task feed has no row for it. A feed row
+// always wins, and a native terminal never inherits a task or another machine.
+export function mergeLiveAntigravity(feed,nativeSpaces,liveAgents){
+  if(!liveAgents.length)return feed;
+  const seen=new Set(feed.spaces.flatMap(space=>space.agents.flatMap(agent=>agent.nav
+    ? [JSON.stringify([agent.nav.machine,agent.nav.pane_id])] : [])));
+  const additions=new Map(), ids=new Set(feed.spaces.flatMap(space=>space.agents.map(agent=>agent.id)));
+  for(const agent of liveAgents){
+    if(!isAntigravity(agent))continue;
+    const native=nativeSpaces.find(space=>space.id===agent.space), space=nativeTaskSpace(feed,native);
+    if(!space||typeof agent.pane!=='string')continue;
+    const machine=native.machine??null, prefix=machine===null?'':`${machine}/`;
+    if(prefix&&!agent.pane.startsWith(prefix))continue;
+    const pane_id=agent.pane.slice(prefix.length), id=`live:${agent.pane}`;
+    if(!pane_id||pane_id.includes('/')||ids.has(id))continue;
+    const key=JSON.stringify([machine,pane_id]);
+    if(seen.has(key))continue;
+    seen.add(key);
+    ids.add(id);
+    const rows=additions.get(space.id)||[];
+    rows.push({id,family:'antigravity',title:antigravityTitle(agent.pane_name||agent.title,agent.address),
+      status:agent.status,stage:0,issue:null,closing:null,nav:{pane_id,machine}});
+    additions.set(space.id,rows);
+  }
+  return additions.size
+    ? {...feed,spaces:feed.spaces.map(space=>additions.has(space.id)
+      ? {...space,agents:[...space.agents,...additions.get(space.id)]}:space)}
+    : feed;
+}
+
 // Native workspace headers, alerts and document panels surround retained task
 // bodies. Translate packet anchors into that same, computer-filtered list.
 export function hostedTaskLayout(layout, entries, computerAnchors=[]) {

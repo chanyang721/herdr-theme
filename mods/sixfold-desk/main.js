@@ -32,7 +32,7 @@ import {panelCounts,panelHeaderMetrics} from './panel-view.js';
 import {TASK_FEED_FILE,createTaskFeedSource} from './task-feed-source.js';
 import {issueRequest,saveIssueRequest} from './task-issue-state.js';
 import {createRetainedPanel} from './panel-retained.js';
-import {taskComputerAnchors,taskComputerRecord,hostedTaskLayout} from './panel-host.js';
+import {taskComputerAnchors,taskComputerRecord,hostedTaskLayout,isAntigravity,antigravityTitle} from './panel-host.js';
 import {subscribeJsonFile,subscribeFileChanges,fileDelivery,FILE_CHANGED_COMMAND} from './panel-io.js';
 import {watchSidebarFiles} from './sidebar-files.js';
 import {orderSpaceCards,spaceBadges,lineBadges,metaBadges} from './sidebar-meta.js';
@@ -158,7 +158,7 @@ export default class SixfoldDesk extends View {
     this.updateRepoEvents=()=>this.repoActivity.apply(projectRepositoryGraph(this.panelState?.feed?.repo_activity));
     this.panelRetained=typeof cx.new==='function'?createRetainedPanel(cx,{macTitlebar:window()?.platform==='macos',embedded:true,
       onHostChange:()=>this.invalidateSidebar(),
-      schedule:fn=>fileReceiver.enqueue(fn),
+      schedule:fn=>fileReceiver.enqueue(fn),liveAgents:()=>agents().filter(isAntigravity),
       // Counts on the meta line only when it carries the alerts; otherwise the alerts row has them (never both).
       // Counted once landed: arrivals follow their own motion rule (motion.js), not the panel's.
       cardAlerts:space=>!space.work&&alertsOnMetaLine(space,space.name)?cardAlertCounts(space.name,arrivalMotionEnabled(shared)&&window()?.visible!==false):null,slackAlerts:slackAlertsChip,
@@ -669,7 +669,8 @@ export default class SixfoldDesk extends View {
     if(role==='sidebar'){
       const environment=JSON.stringify([t,shared('sixfold.motion'),window()?.visible??null]);
       if(environment!==this.panelEnvironment){this.panelEnvironment=environment;this.refreshPanelPreferences?.();}
-      const navigation=JSON.stringify(spaces().map(space=>[space.id,space.machine??null,space.active]));
+      const live=this.panelTrackingActive?agents().filter(isAntigravity).map(a=>[a.pane,a.space,a.status,a.pane_name,a.title]):[];
+      const navigation=JSON.stringify([spaces().map(space=>[space.id,space.machine??null,space.active]),live]);
       if(navigation!==this.panelNavigation){this.panelNavigation=navigation;this.refreshPanelNavigation?.();}
     }
     const f = focused();
@@ -753,10 +754,11 @@ export default class SixfoldDesk extends View {
       const active=p.status==='working' || endpoint(p.terminal);
       const custom=['claude','codex'].includes(key);
       const color=active ? (key==='claude'?'#f5b56c':t.accent) : t.dim;
-      const glyph=custom ? svg(`mods/sixfold-desk/icons/${key}.svg`).size(14).text_color(color)
+      const glyph=key==='antigravity'?image('mods/sixfold-desk/icons/antigravity.png').w(17).h(17)
+        : custom ? svg(`mods/sixfold-desk/icons/${key}.svg`).size(14).text_color(color)
         : program?.icon ? (program.tint ? svg(program.icon).size(14).text_color(color) : image(program.icon).w(14).h(14)) : div().size(14);
-      return div().relative().size(16).flex_none()
-        .child(glyph.absolute().left(1).top(0)
+      return div().relative().size(key==='antigravity'?17:16).flex_none()
+        .child(glyph.absolute().left(key==='antigravity'?0:1).top(0)
           );
     };
     const section = text => div().px(12).pt(13).pb(6).text_size(10).font_bold().text_color(t.dim).child(text);
@@ -1108,15 +1110,17 @@ export default class SixfoldDesk extends View {
         const records=sessionChildren(this.workflowNodes,p.terminal,true);
         const children=sessionChildren(this.workflowNodes,p.terminal,this.expandedAgents.has(p.terminal));
         const activeCount=records.filter(activeWorkflow).length;
+        const program=list.find(a=>a.address===p.terminal)?.program??p.program;
+        const rowTitle=program?.key==='antigravity'?antigravityTitle(title(p),p.terminal):title(p);
         return v_flex().gap(2).flex_none().child(h_flex().id(`sf-member-${p.pane}`).h(28).flex_none().px(7).gap(6).items_center().rounded(4).bg(p.focused?t.selected:t.chrome)
           .when(endpoint(p.terminal),e=>e.border(1).border_color(routeColor(p.terminal)))
-          .tooltip(`${s.name} / ${tab.name} / ${title(p)}`)
+          .tooltip(`${s.name} / ${tab.name} / ${rowTitle}`)
           .hover(h=>h.bg(t.hover)).on_click(()=>{
             if((this.suppressClickUntil??0)>Date.now() || (this.dragSpace && this.overSpace!==this.dragSpace))return;
             run('tab.select',{id:tab.id});run('pane.focus',{pane:p.pane});
           })
-          .child(icon(p,list.find(a=>a.address===p.terminal)?.program ?? p.program))
-          .child(div().flex_1().min_w(0).truncate().text_size(11).child(title(p)))
+          .child(icon(p,program))
+          .child(div().flex_1().min_w(0).truncate().text_size(11).child(rowTitle))
           .when(unseen(p.terminal)>0,e=>e.child(div().px(4).rounded(3).bg(t.accent).text_color(t.background).text_size(10).tooltip(this.lang()==='ko'?`읽지 않은 메시지 ${unseen(p.terminal)}개`:`${unseen(p.terminal)} unread messages`).child(String(unseen(p.terminal)))))
           .when(records.length>0,el=>el.child(div().id(`sf-children-${p.terminal}`).px(3).rounded(3).text_size(10).text_color(t.accent)
             .tooltip(this.lang()==='ko'?'완료·상태 미확인 기록 펼치기/접기':'Show/hide completed and unknown records')
