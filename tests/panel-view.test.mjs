@@ -160,7 +160,7 @@ test('Antigravity displays the full-color picture in working and resting rows',a
   const nodes=all(r.renderPanelTracking(viewFor(feed),t,r.cx));
   const icons=nodes.filter(node=>node.value==='mods/sixfold-desk/icons/antigravity.png');
   assert.equal(icons.length,2);
-  assert(icons.every(icon=>icon.kind==='image'&&call(icon,'w')[1]===17&&!call(icon,'text_color')));
+  assert(icons.every(icon=>icon.kind==='image'&&call(icon,'w')[1]===13&&call(icon,'h')[1]===13&&!call(icon,'text_color')));
 });
 
 test('all 24 fixture combinations pass the actual view builder, with one-line rows and no addresses',async()=>{

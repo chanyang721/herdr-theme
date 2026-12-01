@@ -754,11 +754,11 @@ export default class SixfoldDesk extends View {
       const active=p.status==='working' || endpoint(p.terminal);
       const custom=['claude','codex'].includes(key);
       const color=active ? (key==='claude'?'#f5b56c':t.accent) : t.dim;
-      const glyph=key==='antigravity'?image('mods/sixfold-desk/icons/antigravity.png').w(17).h(17)
+      const glyph=key==='antigravity'?image('mods/sixfold-desk/icons/antigravity.png').w(14).h(14)
         : custom ? svg(`mods/sixfold-desk/icons/${key}.svg`).size(14).text_color(color)
         : program?.icon ? (program.tint ? svg(program.icon).size(14).text_color(color) : image(program.icon).w(14).h(14)) : div().size(14);
-      return div().relative().size(key==='antigravity'?17:16).flex_none()
-        .child(glyph.absolute().left(key==='antigravity'?0:1).top(0)
+      return div().relative().size(16).flex_none()
+        .child(glyph.absolute().left(1).top(0)
           );
     };
     const section = text => div().px(12).pt(13).pb(6).text_size(10).font_bold().text_color(t.dim).child(text);

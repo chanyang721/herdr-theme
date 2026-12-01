@@ -139,7 +139,7 @@ const CODEX_COLOR='#10A37F';
 const CLAUDE_COLOR='#D97757';
 const familyColor=(agent,status,t)=>status!=='working'?t.muted:agent.family==='codex'?CODEX_COLOR:agent.family==='claude'?CLAUDE_COLOR:t.foreground;
 const familyIcon=(agent,status,t)=>{
-  if(agent.family==='antigravity')return image('mods/sixfold-desk/icons/antigravity.png').w(17).h(17).flex_none();
+  if(agent.family==='antigravity')return image('mods/sixfold-desk/icons/antigravity.png').w(13).h(13).flex_none();
   const glyph=agent.family==='codex' ? svg('mods/sixfold-desk/icons/codex-mark.svg').size(13).flex_none()
     : agent.family==='claude' ? svg('mods/plan-usage/claude.svg').size(13).flex_none()
     : div().size(12).flex_none().rounded(3).border(1);
@@ -221,7 +221,7 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
     .when(Boolean(agent.nav)&&agent.closing?.step!==4,e=>e.cursor_pointer().hover(h=>h.bg(t.hover))
       .on_click((_event,cx)=>{cx.stop_propagation();navigatePanelAgent(agent);}));
   line
-    .child(div().relative().size(agent.family==='antigravity'?17:13).flex_none().child(familyIcon(agent,status,t)).when(Boolean(detail.remoteBadge),e=>e.child(detail.remoteBadge)))
+    .child(div().relative().size(13).flex_none().child(familyIcon(agent,status,t)).when(Boolean(detail.remoteBadge),e=>e.child(detail.remoteBadge)))
     // Role chip (구현·검수·통합): a review task that kept its original title still reads as a review.
     .when(!narrow&&Boolean(roleText),e=>e.child(div().id(`panel-role-${agent.id}`).flex_none().when(Boolean(group),e=>e.max_w(120).truncate()).px(3).rounded(3).border(1)
       .border_color(roleTone||t.border).text_size(8).text_color(roleTone||t.muted)
