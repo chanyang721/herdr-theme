@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativeTaskSpace,hostedTaskLayout,taskComputerAnchors,panelFlowAnchor,PANEL_FLOW,taskComputerRecord,messageFlowGeometry,PANEL_BREAKPOINTS,panelWidthClass} from '../mods/sixfold-desk/panel-host.js';
+import {nativeTaskSpace,mergeLiveAntigravity,antigravityTitle,hostedTaskLayout,taskComputerAnchors,panelFlowAnchor,PANEL_FLOW,taskComputerRecord,messageFlowGeometry,PANEL_BREAKPOINTS,panelWidthClass} from '../mods/sixfold-desk/panel-host.js';
 
 test('task rows join the selected computer by explicit identity, never by workspace name',()=>{
   const local={id:'local',name:'Demo',nav:{space_id:'sp1',machine:null}};
@@ -11,6 +11,27 @@ test('task rows join the selected computer by explicit identity, never by worksp
   assert.equal(nativeTaskSpace(feed,{id:'worker/sp1',machine:'worker'}),remote);
   assert.equal(nativeTaskSpace(feed,{id:'sp2',name:'Demo',machine:null}),null);
   assert.equal(nativeTaskSpace({spaces:[local,{...local,id:'ambiguous'}]},{id:'sp1'}),null);
+});
+
+test('native Antigravity rows keep their machine and defer to an existing navigable task row',()=>{
+  const nav={pane_id:'p1',machine:'worker'};
+  const remote={id:'remote',nav:{space_id:'sp1',machine:'worker'},agents:[{id:'tracked',nav,title:'Tracked task'}]};
+  const local={id:'local',nav:{space_id:'sp1',machine:null},agents:[]};
+  const feed={spaces:[remote,local]};
+  const native=[{id:'sp1',machine:null},{id:'worker/sp1',machine:'worker'}];
+  const agent={app:'antigravity',pane:'p1',space:'sp1',title:'Terminal title',pane_name:'My Antigravity',status:'working'};
+  const view=mergeLiveAntigravity(feed,native,[
+    agent, agent, {...agent,pane:'worker/p1',space:'worker/sp1'},
+    {...agent,pane:'other/p2',space:'worker/sp1'}, {...agent,pane:'p3',space:'unknown'},
+    {...agent,app:'codex',pane:'p4'},
+  ]);
+  assert.deepEqual(view.spaces[1].agents,[{id:'live:p1',family:'antigravity',title:'My Antigravity',
+    status:'working',stage:0,issue:null,closing:null,nav:{pane_id:'p1',machine:null}}]);
+  assert.equal(view.spaces[0],remote);
+  assert.deepEqual(local.agents,[],'native status never alters the input feed');
+  assert.equal(mergeLiveAntigravity(feed,native,[]),feed);
+  assert.equal(antigravityTitle('t1','worker/t1'),'Antigravity');
+  assert.equal(antigravityTitle('My Antigravity','worker/t1'),'My Antigravity');
 });
 
 test('computer endpoints stay available when the selected workspace list changes',()=>{

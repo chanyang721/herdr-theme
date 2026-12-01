@@ -153,6 +153,16 @@ test('working rows draw the plan-usage chip marks in their family colours; resti
   assert.match(mark,/^<svg[^>]*viewBox="0 0 24 24"/);
 });
 
+test('Antigravity displays the full-color picture in working and resting rows',async()=>{
+  const r=await renderer(false);
+  const feed=makePanelFixture({agents:[{title:'Antigravity',family:'antigravity',status:'working',state:'working'},
+    {title:'Antigravity idle',family:'antigravity',status:'idle',state:'idle'}]});
+  const nodes=all(r.renderPanelTracking(viewFor(feed),t,r.cx));
+  const icons=nodes.filter(node=>node.value==='mods/sixfold-desk/icons/antigravity.png');
+  assert.equal(icons.length,2);
+  assert(icons.every(icon=>icon.kind==='image'&&call(icon,'w')[1]===17&&!call(icon,'text_color')));
+});
+
 test('all 24 fixture combinations pass the actual view builder, with one-line rows and no addresses',async()=>{
   const r=await renderer(false);
   for(const item of makePanelMatrix(Date.now())){

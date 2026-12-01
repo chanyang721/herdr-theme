@@ -307,6 +307,28 @@ test('native selection changes refresh its retained card without a feed-file edi
   r.controller.dispose();
 });
 
+test('the retained card follows Antigravity status and removal without a feed-file edit',async()=>{
+  let live=[{app:'antigravity',space:'sp-native-demo',pane:'p-live',title:'Antigravity',status:'working'}];
+  const r=await runtime(false,{liveAgents:()=>live}),value=makePanelLoadFixture({now:Date.now()});
+  value.spaces[0].nav={space_id:'sp-native-demo',machine:null};
+  globalThis.__retainedNativeSpaces=[{id:'sp-native-demo',machine:null,active:true,tabs:[]}];
+  const feed=cleanPanelFeed(value);
+  r.controller.apply(feed,'ready');
+  r.flush();
+  const row=()=>r.controller.feed.spaces[0].agents.find(agent=>agent.id==='live:p-live');
+  assert.equal(row()?.status,'working');
+  live=[{...live[0],status:'done'}];
+  r.controller.navigation();
+  r.flush();
+  assert.equal(row()?.status,'done');
+  live=[];
+  r.controller.navigation();
+  r.flush();
+  assert.equal(row(),undefined);
+  assert.equal(r.controller.input,feed);
+  r.controller.dispose();
+});
+
 test('an explicit local partner rename updates its chips without invalidating agent rows',async()=>{
   const r=await runtime(false),raw=makePanelLoadFixture({spaces:3,agentsPerSpace:2,now:Date.now()});
   const [a,b,unrelated]=raw.spaces;
