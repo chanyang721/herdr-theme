@@ -101,10 +101,11 @@
               "id": "plan-usage",
               "type": "block",
               "size": {
-                "px": 660
+                "px": 840
               },
               "content": {
-                "mod": "plan-usage"
+                "mod": "plan-usage",
+                "props": {"wide": true}
               }
             },
             {
