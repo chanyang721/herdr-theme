@@ -27,6 +27,9 @@ export function nativeTaskSpace(feed, nativeSpace) {
 }
 
 export const isAntigravity = agent => agent.program?.key==='antigravity' || agent.app==='antigravity';
+export const antigravityIconPath = status => status==='working'
+  ? 'mods/sixfold-desk/icons/antigravity.png'
+  : 'mods/sixfold-desk/icons/antigravity-gray.png';
 export const antigravityTitle = (title,address) =>
   !title||title===address||title===address?.split('/').pop()?'Antigravity':title;
 

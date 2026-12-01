@@ -32,7 +32,7 @@ import {panelCounts,panelHeaderMetrics} from './panel-view.js';
 import {TASK_FEED_FILE,createTaskFeedSource} from './task-feed-source.js';
 import {issueRequest,saveIssueRequest} from './task-issue-state.js';
 import {createRetainedPanel} from './panel-retained.js';
-import {taskComputerAnchors,taskComputerRecord,hostedTaskLayout,isAntigravity,antigravityTitle} from './panel-host.js';
+import {taskComputerAnchors,taskComputerRecord,hostedTaskLayout,isAntigravity,antigravityTitle,antigravityIconPath} from './panel-host.js';
 import {subscribeJsonFile,subscribeFileChanges,fileDelivery,FILE_CHANGED_COMMAND} from './panel-io.js';
 import {watchSidebarFiles} from './sidebar-files.js';
 import {orderSpaceCards,spaceBadges,lineBadges,metaBadges} from './sidebar-meta.js';
@@ -754,7 +754,7 @@ export default class SixfoldDesk extends View {
       const active=p.status==='working' || endpoint(p.terminal);
       const custom=['claude','codex'].includes(key);
       const color=active ? (key==='claude'?'#f5b56c':t.accent) : t.dim;
-      const glyph=key==='antigravity'?image('mods/sixfold-desk/icons/antigravity.png').w(14).h(14)
+      const glyph=key==='antigravity'?image(antigravityIconPath(p.status)).w(14).h(14)
         : custom ? svg(`mods/sixfold-desk/icons/${key}.svg`).size(14).text_color(color)
         : program?.icon ? (program.tint ? svg(program.icon).size(14).text_color(color) : image(program.icon).w(14).h(14)) : div().size(14);
       return div().relative().size(16).flex_none()

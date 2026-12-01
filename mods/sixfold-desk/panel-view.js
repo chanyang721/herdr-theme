@@ -7,7 +7,7 @@ import {motionEnabled, motionToggled, motionLabel, briefWindow} from './motion.j
 import {groupColors, paletteMode} from './collab-flow.js';
 import {rowDetailParts} from './task-row-details.js';
 import {PACKET_PIXELS, pixelUnitFor, snap, centred, pixelBlock, pixelRoute as drawPixelRoute, pixelRing, pixelArrival, pixelReceipt, ARRIVAL} from './pixel.js';
-import {PANEL_FLOW, panelFlowAnchor, panelMessageAnchors, messageFlowGeometry, computerFlow} from './panel-host.js';
+import {PANEL_FLOW, panelFlowAnchor, panelMessageAnchors, messageFlowGeometry, computerFlow, antigravityIconPath} from './panel-host.js';
 
 const MARK={working:'●',idle:'○',blocked:'!',done:'✓'};
 const STATUS_LABEL={working:'작업 중',idle:'쉬는 중',blocked:'막힘',done:'완료'};
@@ -139,7 +139,7 @@ const CODEX_COLOR='#10A37F';
 const CLAUDE_COLOR='#D97757';
 const familyColor=(agent,status,t)=>status!=='working'?t.muted:agent.family==='codex'?CODEX_COLOR:agent.family==='claude'?CLAUDE_COLOR:t.foreground;
 const familyIcon=(agent,status,t)=>{
-  if(agent.family==='antigravity')return image('mods/sixfold-desk/icons/antigravity.png').w(13).h(13).flex_none();
+  if(agent.family==='antigravity')return image(antigravityIconPath(status)).w(13).h(13).flex_none();
   const glyph=agent.family==='codex' ? svg('mods/sixfold-desk/icons/codex-mark.svg').size(13).flex_none()
     : agent.family==='claude' ? svg('mods/plan-usage/claude.svg').size(13).flex_none()
     : div().size(12).flex_none().rounded(3).border(1);

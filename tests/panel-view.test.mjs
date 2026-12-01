@@ -153,14 +153,16 @@ test('working rows draw the plan-usage chip marks in their family colours; resti
   assert.match(mark,/^<svg[^>]*viewBox="0 0 24 24"/);
 });
 
-test('Antigravity displays the full-color picture in working and resting rows',async()=>{
+test('Antigravity uses color only in working rows, with the same icon size in every status',async()=>{
   const r=await renderer(false);
   const feed=makePanelFixture({agents:[{title:'Antigravity',family:'antigravity',status:'working',state:'working'},
-    {title:'Antigravity idle',family:'antigravity',status:'idle',state:'idle'}]});
+    ...['idle','blocked','done'].map(status=>({title:'Antigravity '+status,family:'antigravity',status}))]});
   const nodes=all(r.renderPanelTracking(viewFor(feed),t,r.cx));
-  const icons=nodes.filter(node=>node.value==='mods/sixfold-desk/icons/antigravity.png');
-  assert.equal(icons.length,2);
-  assert(icons.every(icon=>icon.kind==='image'&&call(icon,'w')[1]===13&&call(icon,'h')[1]===13&&!call(icon,'text_color')));
+  const color=nodes.filter(node=>node.value==='mods/sixfold-desk/icons/antigravity.png');
+  const gray=nodes.filter(node=>node.value==='mods/sixfold-desk/icons/antigravity-gray.png');
+  assert.equal(color.length,1);
+  assert.equal(gray.length,3);
+  assert([...color,...gray].every(icon=>icon.kind==='image'&&call(icon,'w')[1]===13&&call(icon,'h')[1]===13&&!call(icon,'text_color')));
 });
 
 test('all 24 fixture combinations pass the actual view builder, with one-line rows and no addresses',async()=>{
