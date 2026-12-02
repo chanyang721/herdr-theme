@@ -101,7 +101,7 @@
               "id": "plan-usage",
               "type": "block",
               "size": {
-                "px": 840
+                "px": 960
               },
               "content": {
                 "mod": "plan-usage",
