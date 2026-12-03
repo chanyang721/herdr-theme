@@ -8,7 +8,7 @@ import {createHash} from 'node:crypto';
 // the same typed subscriptions as other sidebar state, not a read timer.
 for (const native of [false,true]) test(`background messages refresh through ${native?'native 1 s memory sampling':'typed legacy file subscriptions'} without focus changes`, async () => {
   let log = JSON.stringify({events:[]});
-  let notifications = 0;
+  let notifications = 0, dropWake = false;
   let pinText='{}';
   let malformedAuxiliary=false;
   let appLocation='/app';
@@ -39,7 +39,7 @@ for (const native of [false,true]) test(`background messages refresh through ${n
     readTextFile:async()=>{rawReads++;throw Error('Legacy inputs must use typed subscriptions');},
     subscribeJsonFile:(context,path,callback)=>{let live=true;subscriptions.set(path,value=>runtime.fileDelivery(context).enqueue(value=>{if(live)callback(value);},value));return()=>{live=false;subscriptions.delete(path);};},
     readJsonSnapshot:async path=>snapshot(path),
-    run:name=>{assert.equal(name,'sixfold-desk.file-feed-changed','file wake is the only command emitted');commands.push(name);if(waitingCommand){const resolve=waitingCommand;waitingCommand=null;resolve('file-feed-changed');}else commandQueue.push('file-feed-changed');},
+    run:name=>{assert.equal(name,'sixfold-desk.file-feed-changed','file wake is the only command emitted');commands.push(name);if(dropWake){dropWake=false;return;}if(waitingCommand){const resolve=waitingCommand;waitingCommand=null;resolve('file-feed-changed');}else commandQueue.push('file-feed-changed');},
     nextCommand:()=>{ownership='idle';return (commandQueue.length?Promise.resolve(commandQueue.shift()):new Promise(resolve=>{waitingCommand=resolve;})).then(command=>{ownership='command';return command;});},
     focused:()=>{assert.fail('file commands must not run focus/selection command handling');},panes:()=>[],
   };
@@ -64,10 +64,19 @@ for (const native of [false,true]) test(`background messages refresh through ${n
   const enqueue=()=>{const previous=ownership;ownership='watcher';if(native)sampler.callback(cx);publishFiles();ownership=previous;};
   const refresh=async()=>{enqueue();await settle();};
   log = JSON.stringify({events:[{id:'live',source:'source',target:'target',at:Date.now()}]});
+  if(!native)dropWake=true; // run() gives no error when the copy is not yet shown.
   const beforeDelivery=notifications;enqueue();
   assert.deepEqual(view.messageEvents,[],'the watcher cannot directly change the shown receiver');
   assert.equal(notifications,beforeDelivery,'queued watcher delivery has not redrawn');
   await settle();
+  if(!native){
+    assert.deepEqual(view.messageEvents,[],'the native host dropped the wake');
+    const clock=Date.now;
+    try{
+      const later=clock()+6000;Date.now=()=>later;
+      view.readPoll.tick(cx);await settle();
+    }finally{Date.now=clock;}
+  }
   assert.equal(view.messageEvents[0].id,'live');
   assert.equal(view.activeFlows[0].id,'live');
   const unchanged = notifications;
@@ -98,6 +107,7 @@ for (const native of [false,true]) test(`background messages refresh through ${n
   assert.deepEqual(ownershipViolations,[],'notifications only run after the receiver command resumes');
   const visibilityEvent=async value=>{
     visible=value;
+    if(!native){view.readPoll.tick(cx);await settle();return;} // Stock hosts update window() without a command.
     if(waitingCommand){const resolve=waitingCommand;waitingCommand=null;resolve('window.visibility');}
     else commandQueue.push('window.visibility');
     await settle();

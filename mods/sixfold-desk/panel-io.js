@@ -27,28 +27,37 @@ export function fileDelivery(cx){
       state.wake=null;state.signaled=false;
     }
   };
+  const signal=()=>{
+    if(state.signaled)return;
+    state.signaled=true;state.lastSignalAt=Date.now();
+    try{
+      state.wake=cx.timer.after(0,()=>{
+        state.wake=null;
+        try{native.run(`sixfold-desk.${FILE_CHANGED_COMMAND}`);}
+        catch{state.signaled=false;metrics.errors++;metrics.lastErrorKind='delivery_command_failed';rejectWake();}
+      },{owner:null});
+    }catch(error){
+      // Keep the latest queued value, but allow the subscriber's next bounded
+      // delivery attempt to schedule a wake rather than remaining signaled forever.
+      state.wake=null;state.signaled=false;metrics.errors++;metrics.lastErrorKind='delivery_schedule_failed';rejectWake();
+      throw error;
+    }
+  };
   return {
     diagnostics(){return {queued:state.queue.length,acknowledgements:state.acks.length,signaled:state.signaled,wakeScheduled:Boolean(state.wake)};},
+    recoverVisible(){
+      // run() posts a command and gives no delivery result. A copy which was
+      // not shown at that instant could miss it without throwing.
+      if(!state.queue.length||state.wake||Date.now()-(state.lastSignalAt??0)<2000)return;
+      state.signaled=false;
+      try{signal();}catch{/* A later visible tick can retry. */}
+    },
     enqueue(callback,value,{awaitDelivery=false}={}){
       const pending=state.queue.findIndex(([deliver])=>deliver===callback);
       if(pending<0)state.queue.push([callback,value]);else state.queue[pending][1]=value;
       // A hidden receiver may not consume a native command until it resumes.
       // Keep one signal outstanding and only the latest value per subscriber.
-      if(!state.signaled){
-        state.signaled=true;
-        try{
-          state.wake=cx.timer.after(0,()=>{
-            state.wake=null;
-            try{native.run(`sixfold-desk.${FILE_CHANGED_COMMAND}`);}
-            catch{state.signaled=false;metrics.errors++;metrics.lastErrorKind='delivery_command_failed';rejectWake();}
-          },{owner:null});
-        }catch(error){
-          // Keep the latest queued value, but allow the subscriber's next bounded
-          // delivery attempt to schedule a wake rather than remaining signaled forever.
-          state.wake=null;state.signaled=false;metrics.errors++;metrics.lastErrorKind='delivery_schedule_failed';rejectWake();
-          throw error;
-        }
-      }
+      signal();
       // Only callers needing delivery acknowledgement opt in. Their existing
       // sampler owns retries; the file receiver creates no retry timer itself.
       if(awaitDelivery){

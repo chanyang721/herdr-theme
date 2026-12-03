@@ -361,12 +361,35 @@ export default class SixfoldDesk extends View {
         } finally {computersBusy=false;cx.notify();}
       });
     });
+    // Some hosts publish visibility only in window(), without a mod command.
+    const syncSidebarVisibility=cx=>{
+      const visible=window()?.visible!==false;
+      if(visible===this.sidebarVisible)return;
+      if(!visible){
+        this.sidebarVisible=false;this.syncCardActivity?.();this.panelRetained?.setVisible(false);this.updateRepoEvents?.();
+        const resumeEvents=this.previousEvents,resumeDelegations=this.previousDelegations;
+        this.stopLegacyMotion();this.resumeEvents=resumeEvents;this.resumeDelegations=resumeDelegations;this.stopLiveMessages?.();this.stopLiveMessages=null;
+        fileReceiver.flush();
+      }else{
+        // Drain the latest queued data while the retained panel is still
+        // suspended, then resume from that watermark in this copy's scope.
+        fileReceiver.flush();this.sidebarVisible=true;this.syncCardActivity?.();this.updateRepoEvents?.();
+        this.panelRetained?.setVisible(true);this.panelRetained?.preferences();
+        this.startLiveMessages?.();this.refreshLegacy?.(cx);this.refreshAlerts?.(cx);this.refreshLinear?.(cx);this.refreshGithub?.(cx);this.refreshAsks?.(cx);
+        cx.notify();
+      }
+    };
     // Kept on disk so a restart does not count the whole message log as unread. Runs when the
     // events, focus or finished agents change; the 5 s fallback covers reads due by time alone
     // (HANDLED_AFTER_MS) and another copy's write.
     const readInputs=changeGate();
     this.readPoll=createPoll(cx,{every:1000,fallback:5000,
-      visible:()=>this.sidebarVisible!==false&&Boolean(this.messageEvents?.length),
+      visible:()=>{
+        syncSidebarVisibility(cx);
+        if(this.sidebarVisible===false)return false;
+        fileReceiver.recoverVisible();
+        return Boolean(this.messageEvents?.length);
+      },
       due:()=>{
         const events=this.messageEvents??[],last=events.at(-1);
         return readInputs(`${events.length}|${last?.seq??''}|${last?.at??''}|${focused()?.terminal??''}|${agents().filter(a=>a.status==='idle'||a.status==='done').map(a=>a.address).join(',')}`);
@@ -436,23 +459,7 @@ export default class SixfoldDesk extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
-        if(command==='window.visibility'){
-          const visible=window()?.visible!==false;
-          if(!visible){
-            this.sidebarVisible=false;this.syncCardActivity?.();this.panelRetained?.setVisible(false);this.updateRepoEvents?.();
-            const resumeEvents=this.previousEvents,resumeDelegations=this.previousDelegations;
-            this.stopLegacyMotion();this.resumeEvents=resumeEvents;this.resumeDelegations=resumeDelegations;this.stopLiveMessages?.();this.stopLiveMessages=null;
-            fileReceiver.flush();
-          }else{
-            // Drain the latest queued data while the retained panel is still
-            // suspended, then resume from that watermark in this copy's scope.
-            fileReceiver.flush();this.sidebarVisible=true;this.syncCardActivity?.();this.updateRepoEvents?.();
-            this.panelRetained?.setVisible(true);this.panelRetained?.preferences();
-            this.startLiveMessages?.();this.refreshLegacy?.(cx);this.refreshAlerts?.(cx);this.refreshLinear?.(cx);this.refreshGithub?.(cx);this.refreshAsks?.(cx);
-            cx.notify();
-          }
-          continue;
-        }
+        if(command==='window.visibility'){syncSidebarVisibility(cx);continue;}
         if(command===FILE_CHANGED_COMMAND){fileReceiver.flush();continue;}
         const f = focused();
         const current = panes().filter(p => p.tab === f?.tab);
@@ -1184,7 +1191,7 @@ export default class SixfoldDesk extends View {
         taskComputerAnchors(taskPanel.feed,activeComputers,this.computerBlockHeight??(activeComputers.length*39+3),(this.spaceSectionHeight??31)+repoBlockHeight),LINK_MARGIN)))
       .children(paths.filter(flow => positions[flow.source] !== undefined && positions[flow.target] !== undefined).map(flow => {
         const from=positions[flow.source], to=positions[flow.target];
-        return pipeline({id:flow.id,width:8+(flow.lane%2)*6,inset:6,from,to,color:workspaceFlowColor(flow),phase:flow.phase,packets:flow.packets,motion,unit:1/(Number(settings()?.zoom)||1)})
+        return pipeline({id:flow.id,width:8+(flow.lane%2)*6,inset:6,from,to,color:workspaceFlowColor(flow),phase:flow.phase,packets:flow.packets,motion:flow.kind==='delegate'?motion:arrivalMotion,unit:1/(Number(settings()?.zoom)||1)})
           .right(LINK_MARGIN-18-(flow.lane%2)*6);
       }))
       // The far end is on another computer: run the pipe up to the top of this list,
@@ -1192,7 +1199,7 @@ export default class SixfoldDesk extends View {
       .children(remoteRoutes.filter(({route}) => (positions[route.source] === undefined) !== (positions[route.target] === undefined)).map(({route}) => {
         const outgoing = positions[route.source] !== undefined;
         const row = outgoing ? positions[route.source] : positions[route.target];
-        return pipeline({id:`${route.id}-hop`,width:8+(route.lane%2)*6,inset:6,from:outgoing?row:0,to:outgoing?0:row,color:workspaceFlowColor(route),phase:route.phase,packets:route.packets,motion,unit:1/(Number(settings()?.zoom)||1)})
+        return pipeline({id:`${route.id}-hop`,width:8+(route.lane%2)*6,inset:6,from:outgoing?row:0,to:outgoing?0:row,color:workspaceFlowColor(route),phase:route.phase,packets:route.packets,motion:route.kind==='delegate'?motion:arrivalMotion,unit:1/(Number(settings()?.zoom)||1)})
           .right(LINK_MARGIN-18-(route.lane%2)*6);
       }))
       .children(arrivalViews)

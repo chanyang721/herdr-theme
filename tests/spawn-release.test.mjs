@@ -25,8 +25,8 @@ test('the unread ledger job keeps running after one spawn throws, and runs only 
  const view={sidebarVisible:true,messageEvents:[{id:'one',at:1}],readMessages:{}};
  const cx={timer:{every(_ms,fn){tick=fn;return {cancel(){}};}},notify(){},spawn(){attempts++;throw new Error('host temporarily rejected spawn');}};
  const poll=(c,options)=>createPoll(c,{...options,now:()=>now});
- new Function('cx','createPoll','changeGate','focused','agents','appHome','readTextFile','writeTextFile','readThrough',block).call(view,cx,poll,changeGate,
-  ()=>({terminal:'t-demo'}),()=>[],()=>'/demo-app',async()=>{reads++;return null;},async()=>{},()=>({}));
+ new Function('cx','createPoll','changeGate','focused','agents','appHome','readTextFile','writeTextFile','readThrough','fileReceiver','syncSidebarVisibility',block).call(view,cx,poll,changeGate,
+  ()=>({terminal:'t-demo'}),()=>[],()=>'/demo-app',async()=>{reads++;return null;},async()=>{},()=>({}),{recoverVisible(){}},()=>{});
  tick(cx);
  cx.spawn=task=>{attempts++;pending.push(task(cx));};
  tick(cx);await Promise.all(pending.splice(0));
