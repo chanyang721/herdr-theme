@@ -137,6 +137,19 @@ for (const native of [false,true]) test(`background messages refresh through ${n
     }finally{Date.now=clock;}
     assert.equal(view.messageEvents.at(-1)?.id,missed.id,'a missed folder notification recovers while visible');
     assert([...view.activeFlows,...view.pendingFlows].some(flow=>flow.id===missed.id));
+    await visibilityEvent(false);
+    const at=Date.now(),hiddenMisses=Array.from({length:5},(_,i)=>({...missed,id:`hidden-lost-${i}`,seq:31+i,at:at-100+i}));
+    log=JSON.stringify({events:[missed,...hiddenMisses]});
+    await visibilityEvent(true); // host has shown the copy, but the watcher missed the writes
+    const afterShow={...missed,id:'after-show',seq:36,at:Date.now()+100};
+    log=JSON.stringify({events:[missed,...hiddenMisses,afterShow]});
+    try{
+      const later=clock()+30000;Date.now=()=>later;
+      readTick();await settle();
+    }finally{Date.now=clock;}
+    assert.deepEqual([...view.activeFlows,...view.pendingFlows].map(flow=>flow.id),
+      [...hiddenMisses.slice(-3),afterShow].map(flow=>flow.id),'late disk recovery caps only the hidden sends');
+
   }
   view.stopLiveMessages?.();for(const stop of view.fileSubscriptions)stop();assert.equal(subscriptions.size,0);
   delete globalThis.__sixfoldTest;

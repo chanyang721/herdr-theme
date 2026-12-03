@@ -257,12 +257,20 @@ export default class SixfoldDesk extends View {
           this.workflowNodes.forEach(node=>addresses.add(node.id));
           // After the sidebar was hidden, compare with the watermark it left
           // and replay only the few most recent sends, in order.
-          const resuming=this.previousEvents===null&&Boolean(this.resumeEvents);
           const delegations = freshMessages(this.previousDelegations??this.resumeDelegations??null,this.workflowEvents);
           const sends = freshMessages(this.previousEvents??this.resumeEvents??null, events).filter(event => addresses.has(event.source) && addresses.has(event.target));
           // Active rows already show by default; new events must not open history.
           const fresh=[...delegations,...sends];
-          this.pendingFlows.push(...(resuming?fresh.filter(event=>event.at>=Date.now()-FLOW_RESUME_MS).sort(flowOrder).slice(-FLOW_RESUME):fresh));
+          if(this.resumedAt===undefined){
+            this.pendingFlows.push(...fresh);
+          }else{
+            const firstSnapshot=this.previousEvents==null&&this.resumeEvents!=null;
+            const hidden=event=>event.at<this.resumedAt||(firstSnapshot&&event.at===this.resumedAt);
+            const replay=this.replayRemaining>0?fresh.filter(event=>hidden(event)&&event.at>=Date.now()-FLOW_RESUME_MS)
+              .sort(flowOrder).slice(-this.replayRemaining):[];
+            this.replayRemaining-=replay.length;
+            this.pendingFlows.push(...replay,...fresh.filter(event=>!hidden(event)));
+          }
           this.resumeEvents=null;this.resumeDelegations=null;
           this.previousDelegations = this.workflowEvents;
           this.previousEvents = events;
@@ -373,6 +381,7 @@ export default class SixfoldDesk extends View {
       }else{
         // Drain the latest queued data while the retained panel is still
         // suspended, then resume from that watermark in this copy's scope.
+        this.resumedAt=Date.now();this.replayRemaining=FLOW_RESUME;
         fileReceiver.flush();this.sidebarVisible=true;this.syncCardActivity?.();this.updateRepoEvents?.();
         this.panelRetained?.setVisible(true);this.panelRetained?.preferences();
         this.startLiveMessages?.();this.refreshLegacy?.(cx);this.refreshAlerts?.(cx);this.refreshLinear?.(cx);this.refreshGithub?.(cx);this.refreshAsks?.(cx);
