@@ -322,20 +322,14 @@ test('popup shows only its pane, pages through several cards, and keeps long opt
   assert.equal(find(tree, 'sf-ask-next').click(event, a.cx), undefined); assert.equal(a.view.askPage, 2, 'last page stays');
   assert.deepEqual(f.focus, []); assert.deepEqual(f.calls.filter(c => c[0] !== 'setShared'), []);
 });
-test('a card waiting in its pane is shown without buttons and only a click goes to that pane', async () => {
-  const waiting = card('w1', 'pane-a', {answerable: false, title: 'Run it?'});
-  const f = host([waiting]), mod = await load(f.h);
-  f.h.panes = () => [{terminal: 'pane-a', pane: 'p-a', tab: 'tab-a'}];
-  const mod2 = await load(f.h), p = await popup(f, mod2, 'pane-a');
-  assert.equal(p.view.asks[0].answerable, false); assert.deepEqual(p.view.asks[0].actions, [], 'no answer path');
-  let tree = p.render();
-  assert.ok(find(tree, 'sf-ask-in-pane-w1')); assert.match(text(tree), /그 페인의 Claude 창에서 직접 답하세요/);
-  assert.equal(ids(tree, 'sf-ask-w1-action-').length, 0);
-  assert.deepEqual(f.focus, [], 'rendering never moves focus');
-  click(tree, 'sf-ask-go-w1', p.cx);
-  assert.deepEqual(f.focus, [['tab.select', {id: 'tab-a'}], ['pane.focus', {pane: 'p-a'}]]);
-  assert.deepEqual(f.calls.filter(c => c[0] === 'exec' || c[0] === 'write'), [], 'going there answers nothing');
-  void mod;
+test('a pane queue keeps choices and drops requests that cannot be resolved there', async () => {
+  const waiting = card('waiting', 'pane-a', {answerable: false});
+  const freeText = card('text', 'pane-a', {actions: [{id: 'send', label: 'Send', requiresText: true}, {id: 'cancel', label: 'Cancel'}]});
+  const incomplete = {...multi, id: 'incomplete', questions: [...multi.questions, {id: 'why', title: 'Why?', options: []}]};
+  const f = host([waiting, freeText, incomplete, multi]), mod = await load(f.h);
+  const p = await popup(f, mod, 'pane-a');
+  assert.deepEqual(p.view.asks.map(item => item.id), ['multi']);
+  assert.deepEqual(f.focus, []);
 });
 
 test('a space queue shows every asking pane oldest first, one at a time, and the next after an answer', async () => {

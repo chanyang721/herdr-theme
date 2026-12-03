@@ -26,14 +26,12 @@ export function questionsOf(card) {
   }));
 }
 export function actionsOf(card) {
-  return (Array.isArray(card?.actions) ? card.actions : []).filter(a => a && key(a.id) && text(a.label)).map(a => ({
+  return (Array.isArray(card?.actions) ? card.actions : []).filter(a => a && key(a.id) && text(a.label) && a.requiresText !== true).map(a => ({
     id: a.id, label: a.label, requiresAnswers: a.requiresAnswers === true,
     autoSubmit: a.autoSubmit === true, primary: a.primary === true,
   }));
 }
-// `answerable: false` is display only: the request waits in its own pane (the card can no
-// longer answer it) and stays until that pane's prompt ends. A missing field (an older
-// producer) reads as true. Cards are kept oldest first; ties keep the producer's order.
+// Keep only decisions that the panel can submit. Older producers omit answerable.
 const stamp = value => text(value) && value.length <= 40 ? value : null;
 export const byAge = (a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
 export function parseAsks(source) {
@@ -44,6 +42,12 @@ export function parseAsks(source) {
   return { cards: data.cards.filter(card => {
     if (!card || !key(card.id) || !text(card.revision) || card.revision.length > 128
       || !text(card.title) || !['permission', 'question', 'plan'].includes(card.kind) || seen.has(card.id)) return false;
+    if (card.answerable === false) return false;
+    const questions = questionsOf(card);
+    const actions = actionsOf(card);
+    const canPick = questions.length > 0 && questions.every(q => q.options.length > 0)
+      && actions.some(a => a.requiresAnswers);
+    if (!canPick && actions.filter(a => !a.requiresAnswers).length < 2) return false;
     seen.add(card.id); return true;
   }).map(card => {
     const answerable = card.answerable !== false;
