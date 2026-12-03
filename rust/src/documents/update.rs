@@ -536,7 +536,8 @@ pub fn update_with_runtime(
                 "check".into(),
                 stage.path().join(name).to_string_lossy().into_owned(),
             ],
-            30,
+            // A cold application check can take more than a minute while the machine is busy.
+            180,
         )?;
         if !output.status.success() {
             return Err(format!(
