@@ -45,9 +45,9 @@ export function parseAsks(source) {
     if (card.answerable === false) return false;
     const questions = questionsOf(card);
     const actions = actionsOf(card);
-    const canPick = questions.length > 0 && questions.every(q => q.options.length > 0)
-      && actions.some(a => a.requiresAnswers);
-    if (!canPick && actions.filter(a => !a.requiresAnswers).length < 2) return false;
+    if (questions.length) {
+      if (questions.some(q => !q.options.length) || !actions.some(a => a.requiresAnswers)) return false;
+    } else if (actions.filter(a => !a.requiresAnswers).length < 2) return false;
     seen.add(card.id); return true;
   }).map(card => {
     const answerable = card.answerable !== false;

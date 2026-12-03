@@ -325,7 +325,7 @@ test('popup shows only its pane, pages through several cards, and keeps long opt
 test('a pane queue keeps choices and drops requests that cannot be resolved there', async () => {
   const waiting = card('waiting', 'pane-a', {answerable: false});
   const freeText = card('text', 'pane-a', {actions: [{id: 'send', label: 'Send', requiresText: true}, {id: 'cancel', label: 'Cancel'}]});
-  const incomplete = {...multi, id: 'incomplete', questions: [...multi.questions, {id: 'why', title: 'Why?', options: []}]};
+  const incomplete = {...multi, id: 'incomplete', actions: [...multi.actions, {id: 'allow', label: 'Allow'}], questions: [...multi.questions, {id: 'why', title: 'Why?', options: []}]};
   const f = host([waiting, freeText, incomplete, multi]), mod = await load(f.h);
   const p = await popup(f, mod, 'pane-a');
   assert.deepEqual(p.view.asks.map(item => item.id), ['multi']);
