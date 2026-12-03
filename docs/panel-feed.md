@@ -370,10 +370,15 @@ processing when the same request is observed again.
 `sixfold.motion = false` or a supplied `reduced_motion: true` removes loops
 and packet movement while labels, counts and state still update. On systems
 where the producer cannot read the preference, it supplies `null`.
-On hosts with `window().visible`, the existing command receiver handles
-`window.visibility` immediately, including hidden copies. It cancels motion
-timers and memory sampling, retains the latest snapshot, and resumes without
-replaying hidden messages. Windows reports visible/non-minimized state; full
+The sidebar checks `window().visible` on its existing one-second timer. Hosts
+that emit `window.visibility` also apply changes immediately. When hidden,
+the sidebar cancels motion and memory sampling. On return it compares its last
+snapshot and shows at most the three newest sends from the past minute.
+A visible sidebar retries an undelivered file notification after two seconds
+while data remains queued. This uses the same timer and does not reread the
+files. Observed sidebar sends show their short packet by default. Setting
+`sixfold.motion = false` or `reduced_motion: true` keeps the pipe still.
+Windows reports visible/non-minimized state; full
 coverage by another window is not detected. Focus is independent of visibility.
 
 The file adapter shares a native watch per root across copies and windows. The
