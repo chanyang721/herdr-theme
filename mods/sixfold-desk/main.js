@@ -388,13 +388,16 @@ export default class SixfoldDesk extends View {
         syncSidebarVisibility(cx);
         if(this.sidebarVisible===false)return false;
         fileReceiver.recoverVisible();
-        return Boolean(this.messageEvents?.length);
+        return Boolean(this.recheckSidebarMessages||this.messageEvents?.length);
       },
       due:()=>{
         const events=this.messageEvents??[],last=events.at(-1);
+        if(!last)return false;
         return readInputs(`${events.length}|${last?.seq??''}|${last?.at??''}|${focused()?.terminal??''}|${agents().filter(a=>a.status==='idle'||a.status==='done').map(a=>a.address).join(',')}`);
       },
       job:async cx=>{
+        this.recheckSidebarMessages?.();
+        if(!this.messageEvents?.length)return;
         try{
           const path=`${appHome()}/data/sixfold/messages-read.json`;
           const old=await readTextFile(path).catch(()=>null);

@@ -375,8 +375,9 @@ that emit `window.visibility` also apply changes immediately. When hidden,
 the sidebar cancels motion and memory sampling. On return it compares its last
 snapshot and shows at most the three newest sends from the past minute.
 A visible sidebar retries an undelivered file notification after two seconds
-while data remains queued. This uses the same timer and does not reread the
-files. Observed sidebar sends show their short packet by default. Setting
+while data remains queued. On file-based hosts the same timer also checks
+only the message log after five seconds without an update. Identical contents
+reuse the previous parsed snapshot. Observed sidebar sends show their short packet by default. Setting
 `sixfold.motion = false` or `reduced_motion: true` keeps the pipe still.
 Windows reports visible/non-minimized state; full
 coverage by another window is not detected. Focus is independent of visibility.

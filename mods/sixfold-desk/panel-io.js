@@ -117,6 +117,11 @@ async function readJson(path,{hash}={}){
   metrics.compatibilityReads++;
   const raw=await native.readTextFile(path);
   if(raw===null)return {status:'missing',hash:null,changed:hash!==null};
+  const previous=previousText.get(path);
+  if(previous?.raw===raw&&typeof previous.hash==='string'){
+    return {status:previous.status,hash:previous.hash,changed:previous.hash!==hash,
+      ...(previous.hash!==hash&&previous.status==='ready'?{value:previous.value}:{})};
+  }
   // Old readTextFile cannot bound disk I/O. Bound UTF-8 bytes before hashing
   // or UI-thread JSON parsing; Buffer.from is supported by the older SDK.
   // The UTF-16 length check avoids allocating an encoding for huge ASCII files.
@@ -124,14 +129,11 @@ async function readJson(path,{hash}={}){
   if(raw.length>maxBytes||Buffer.from(raw,'utf8').length>maxBytes)
     return {status:'invalid',hash:null,changed:true};
   const digest=createHash('sha256').update(raw).digest('hex');
-  const previous=previousText.get(path);
-  if(previous?.raw===raw)return {status:previous.status,hash:digest,changed:digest!==hash,
-    ...(digest!==hash&&previous.status==='ready'?{value:previous.value}:{})};
   try{
-    const value=JSON.parse(raw);previousText.set(path,{raw,status:'ready',value});
+    const value=JSON.parse(raw);previousText.set(path,{raw,hash:digest,status:'ready',value});
     return {status:'ready',hash:digest,changed:digest!==hash,value};
   }catch{
-    previousText.set(path,{raw,status:'invalid'});
+    previousText.set(path,{raw,hash:digest,status:'invalid'});
     return {status:'invalid',hash:digest,changed:digest!==hash};
   }
 }
@@ -197,6 +199,7 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
   });
   return ()=>{live=false;paths.clear();receiver.remove(deliver);release();};
 }
+export function refreshJsonFile(path){return hubFor(rootFor(path)).refresh(path);}
 export function subscribeJsonFile(cx,path,callback){const root=rootFor(path);return ownedSubscription(cx,send=>hubFor(root).subscribe(path,send,cx),callback);}
 export function subscribeFileChanges(cx,prefix,callback){const root=rootFor(prefix,true);return ownedSubscription(cx,send=>hubFor(root).subscribeChanges(prefix,send,cx),callback,prefix);}
 

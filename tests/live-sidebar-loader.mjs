@@ -20,7 +20,7 @@ export async function loadSidebar(runtime,tag){
   for(const name of ['task-feed-source','task-issue-state','poll'])source=source.replace(`'./${name}.js'`,JSON.stringify(new URL(`../mods/sixfold-desk/${name}.js`,import.meta.url).href));
   source=source.replace("import {createRetainedCards} from './retained-cards.js';",'const createRetainedCards=()=>({begin(){},card(_id,_signature,build){return build();},end(){},dispose(){}});');
   source=source.replace(/import .* from '.\/panel-io.js';/,'const {subscribeJsonFile,readJsonSnapshot,fileDelivery,FILE_CHANGED_COMMAND}=globalThis.__sixfoldTest,subscribeFileChanges=()=>()=>{};');
-  let filesSource=(await readFile(new URL('../mods/sixfold-desk/sidebar-files.js',import.meta.url),'utf8')).replace(/import .* from '.\/panel-io.js';/,'const {subscribeJsonFile}=globalThis.__sixfoldTest;');
+  let filesSource=(await readFile(new URL('../mods/sixfold-desk/sidebar-files.js',import.meta.url),'utf8')).replace(/import .* from '.\/panel-io.js';/,'const {subscribeJsonFile,refreshJsonFile}=globalThis.__sixfoldTest;');
   filesSource+=`\n// load=${tag}`;
   const filesUrl='data:text/javascript;base64,'+Buffer.from(filesSource).toString('base64');
   source=source.replace(/import .* from '.\/mic.js';/,"const watchMic=()=>{},paneMic=()=>null,paneMicChip=()=>null,MIC_KEY='sixfold.voice.mic';").replace("'./sidebar-files.js'",JSON.stringify(filesUrl)).replace("'./live-events.js'",JSON.stringify(new URL('../mods/sixfold-desk/live-events.js',import.meta.url).href));
