@@ -12,6 +12,14 @@ const text = value => typeof value === 'string' && value.length > 0 && !/[\0\r\n
 const prose = value => typeof value === 'string' && value.trim().length > 0 && !value.includes('\0');
 const absolute = value => /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(value);
 
+function offersChoice(card) {
+  if (card.answerable === false) return false;
+  const questions = questionsOf(card);
+  const actions = actionsOf(card);
+  if (questions.length) return questions.every(q => q.options.length > 0) && actions.some(a => a.requiresAnswers);
+  return actions.filter(a => !a.requiresAnswers).length >= 2;
+}
+
 export function bridgeFrom(source) {
   let data;
   try { data = typeof source === 'string' ? JSON.parse(source || 'null') : source; } catch { return null; }
@@ -31,7 +39,9 @@ export function actionsOf(card) {
     autoSubmit: a.autoSubmit === true, primary: a.primary === true,
   }));
 }
-// Keep only decisions that the panel can submit. Older producers omit answerable.
+// `answerable: false` is display only: the request waits in its own pane (the card can no
+// longer answer it) and stays until that pane's prompt ends. A missing field (an older
+// producer) reads as true. Cards are kept oldest first; ties keep the producer's order.
 const stamp = value => text(value) && value.length <= 40 ? value : null;
 export const byAge = (a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
 export function parseAsks(source) {
@@ -40,14 +50,8 @@ export function parseAsks(source) {
   if (data?.schema !== 1 || !Array.isArray(data.cards)) return null;
   const seen = new Set();
   return { cards: data.cards.filter(card => {
-    if (!card || !key(card.id) || !text(card.revision) || card.revision.length > 128
+    if (!card || !offersChoice(card) || !key(card.id) || !text(card.revision) || card.revision.length > 128
       || !text(card.title) || !['permission', 'question', 'plan'].includes(card.kind) || seen.has(card.id)) return false;
-    if (card.answerable === false) return false;
-    const questions = questionsOf(card);
-    const actions = actionsOf(card);
-    if (questions.length) {
-      if (questions.some(q => !q.options.length) || !actions.some(a => a.requiresAnswers)) return false;
-    } else if (actions.filter(a => !a.requiresAnswers).length < 2) return false;
     seen.add(card.id); return true;
   }).map(card => {
     const answerable = card.answerable !== false;
