@@ -307,3 +307,22 @@ test('ignored folders never reach file or change subscribers, even a subscribed 
   assert.deepEqual(changes,[['/demo/views/other.json']],'the rest of a mixed batch is delivered');
   hub.dispose();
 });
+
+test('heal restarts a watch whose starter retired without unsubscribing, and force replaces a silent one',async()=>{
+  const old=fixture(),fresh=fixture(),hub=createFileHub(old.adapter),rows=[];
+  hub.subscribe('/demo/views/feed.json',value=>rows.push(value),{id:'old'});
+  const liveCx={id:'live'};hub.subscribe('/demo/views/feed.json',()=>{},liveCx);await tick();
+  hub.rebind(fresh.adapter);
+  assert.equal(hub.heal(liveCx),false,'a running watch is left alone');
+  old.starts[0].task.done=true;
+  assert.equal(hub.heal(liveCx),true);await tick();
+  assert.equal(fresh.starts.length,1);assert.equal(fresh.starts[0].cx,liveCx);
+  assert.deepEqual(hub.peek('/demo/views/feed.json'),{hash:'one',pending:false});
+  assert.equal(hub.peek('/demo/views/other.json'),null);
+  fresh.set({status:'ready',hash:'two',value:{n:2}});
+  assert.equal(hub.heal(liveCx,{force:true}),true);await tick();
+  assert.equal(fresh.starts[0].task.cancelled,true);assert.equal(fresh.starts.length,2);
+  assert.equal(rows.at(-1).value.n,2,'a forced restart rereads subscribed files');
+  assert.equal(hub.diagnostics().heals,2);
+  hub.dispose();assert.equal(hub.heal(liveCx),false);
+});
