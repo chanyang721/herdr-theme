@@ -8,12 +8,21 @@
 # (.git/prepush-lock), so the JavaScript tests run the executable built from the commit being checked.
 
 # Zero tests (or far fewer than expected) must not pass: that is what a test runner that runs nothing looks like.
+# The output goes to a file, not a shell variable echoed to stderr: a large run printed that way hit
+# "write error: Resource temporarily unavailable", and the count must come from the run's final summary
+# line alone ("# pass N" in TAP, "ℹ pass N" from the spec reporter), checked to be one plain number.
 run_npm_tests() {
-  out=$($NPM test 2>&1); rc=$?
-  printf '%s\n' "$out" >&2
-  [ "$rc" -eq 0 ] || return "$rc"
-  n=$(printf '%s\n' "$out" | sed -n 's/^.* pass \([0-9][0-9]*\)$/\1/p' | tail -1)
-  if [ -z "$n" ] || [ "$n" -lt 100 ]; then echo "pre-push: ${n:-0} tests passed, at least 100 expected" >&2; return 1; fi
+  npm_log=$($MKTEMP "${TMPDIR:-/tmp}/prepush-npm.XXXXXX") || { echo "pre-push: cannot make a log file" >&2; return 1; }
+  $NPM test >"$npm_log" 2>&1; rc=$?
+  n=$(grep -E '^(#|ℹ) pass [0-9]+$' "$npm_log" | tail -n 1 | sed 's/^.* pass //')
+  grep -E '^not ok' "$npm_log" >&2
+  tail -n 8 "$npm_log" >&2
+  if [ "$rc" -ne 0 ]; then echo "pre-push: JavaScript tests failed (exit $rc), full log: $npm_log" >&2; return "$rc"; fi
+  case "$n" in
+    ''|*[!0-9]*) echo "pre-push: no JavaScript test count found, full log: $npm_log" >&2; return 1 ;;
+  esac
+  if [ "$n" -lt 100 ]; then echo "pre-push: $n tests passed, at least 100 expected, full log: $npm_log" >&2; return 1; fi
+  rm -f "$npm_log"
 }
 
 # Rust first: the JavaScript install tests run the debug executable that cargo test builds, and a fresh
