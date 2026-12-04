@@ -512,24 +512,8 @@ test('a hub read that started before a verify cannot bring its older value back 
   }finally{stop();other();}
 });
 
-test('a change that arrived during a retired hub read is read again',async()=>{
-  const {createFileHub}=await import(new URL('../mods/sixfold-desk/file-feed.js',import.meta.url).href);
-  const pending=[],rows=[];let reader=async()=>({status:'ready',hash:'one',value:{n:1}});
-  const hub=createFileHub({root:'/demo/views',readJson:(...args)=>reader(...args),watch:()=>new Promise(resolve=>pending.push(resolve)),
-    start(body){Promise.resolve(body());return {cancel(){},is_done(){return false;}};}});
-  hub.subscribe('/demo/views/feed.json',value=>rows.push(value),{id:'a'});await new Promise(r=>setImmediate(r));
-  let release;reader=()=>new Promise(resolve=>{release=resolve;});
-  await hub.refresh('/demo/views/feed.json').constructor.resolve();hub.refresh('/demo/views/feed.json');hub.refresh('/demo/views/feed.json');
-  reader=async()=>({status:'ready',hash:'five',value:{n:5}});
-  assert.equal(hub.accept('/demo/views/feed.json',{status:'ready',hash:'four',value:{n:4}}),true);
-  await new Promise(r=>setImmediate(r));
-  release({status:'ready',hash:'two',value:{n:2}});await new Promise(r=>setImmediate(r));
-  assert.deepEqual(rows.map(row=>row.value.n),[1,4,5],'retired answer dropped, the dirty change reread');
-  assert.equal(hub.accept('/demo/views/missing.json',{status:'ready',hash:'x',value:{}}),false);
-  hub.dispose();
-});
 
-test('a hub read in flight only briefly is retired by a repair instead of restarting the hub',async()=>{
+test('a hub read in flight only briefly is left alone while the check repairs the subscriber itself',async()=>{
   const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`;
   const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
   const realNow=Date.now;let clock=realNow();Date.now=()=>clock;
@@ -542,10 +526,8 @@ test('a hub read in flight only briefly is retired by a repair instead of restar
     await f.batch(f.home,[path]);
     const before=f.io.panelIoDiagnostics().watchRestarts;
     clock+=5000;stop.verify(cx);await f.pump();
-    assert.equal(rows.at(-1).hash,'v2');
+    assert.equal(rows.at(-1).hash,'v2','the check does not wait for the hub read');
     assert.equal(f.io.panelIoDiagnostics().watchRestarts,before,'a 5 s read is not treated as stuck');
-    clock+=30000;stop.verify(cx);await f.pump();
-    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before,'the repair already retired that read');
   }finally{Date.now=realNow;stop();}
 });
 
@@ -568,12 +550,12 @@ test('a hub read that started after a verify began is kept, so its newer value s
   }finally{stop();other();}
 });
 
-test('a same-generation hub from an older copy without accept or read ages is replaced on hot reload',async()=>{
+test('a same-generation hub from an older copy with a lower API number is replaced on hot reload',async()=>{
   const {createFileHub}=await import(new URL('../mods/sixfold-desk/file-feed.js',import.meta.url).href);
   const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`;
   // The shape the previous branch head registered: generation v3, heal and peek, but no apiVersion or accept.
   const old=createFileHub({root:f.home,readJson:async()=>({status:'ready',hash:'stale',value:{n:0}}),watch:()=>new Promise(()=>{}),start:(body)=>{body();return {cancel(){},is_done(){return false;}};}});
-  delete old.apiVersion;delete old.accept;
+  old.apiVersion=2;delete old.readNow;
   const registry=globalThis.__sixfoldFileFeedHubsV1??=new Map();
   registry.set(filePathKey(f.home),{generation:'panel-files-v3',hubs:new Map([[filePathKey(f.home),old]]),hub:old});
   const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
@@ -583,6 +565,137 @@ test('a same-generation hub from an older copy without accept or read ages is re
     assert.deepEqual(f.watchCalls,[f.home]);
     assert.equal(rows.at(-1).hash,`hash:${path}`);
     const fresh=registry.get(filePathKey(f.home)).hubs.get(filePathKey(f.home));
-    assert.notEqual(fresh,old);assert.equal(typeof fresh.accept,'function');assert(fresh.apiVersion>=2);
+    assert.notEqual(fresh,old);assert.equal(typeof fresh.readNow,'function');assert(fresh.apiVersion>=3);
+  }finally{stop();}
+});
+
+// A native reader whose answers are released by the test. Each call sees the file as it is at the
+// moment the read is issued, and answers a hash hit (no payload) when that equals the asked hash.
+function controlledFile(f,initial=1){
+  const file={content:initial},calls=[];
+  const answer=(content,options)=>{const hash=`h${content}`;return options?.hash===hash?{status:'ok',hash,changed:false,value:null}:{status:'ok',hash,changed:true,value:{content}};};
+  f.reader((_path,options)=>{const seen=file.content;return new Promise((resolve,reject)=>calls.push({options,seen,resolve:()=>resolve(answer(seen,options)),fail:()=>reject(Error('fixture read failure'))}));});
+  return {file,calls,
+    release(index=0){const [call]=calls.splice(index,1);call.resolve();},
+    fail(index=0){const [call]=calls.splice(index,1);call.fail();},
+    async drain(pump){for(let round=0;round<50&&calls.length;round++){while(calls.length)calls.shift().resolve();await pump();}assert.equal(calls.length,0,'reads settle');}};
+}
+
+test('a hash hit asked against a cache that has since moved is re-read, not applied',async()=>{
+  const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`,c=controlledFile(f);
+  const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
+  try{
+    await c.drain(f.pump);
+    c.file.content=2;stop.verify(cx);await tick();assert.equal(c.calls.length,1,'verify read sees v2');
+    c.file.content=1;await f.batch(f.home,[path],{hidden:true});assert.equal(c.calls.length,2,'hub read asks about h1 and will hit');
+    c.release(0);await f.pump();assert.equal(rows.at(-1).hash,'h2');
+    c.release(0);await f.pump();
+    assert.equal(c.calls.length,1,'the stale hash hit causes one re-read');
+    c.release(0);await f.pump();
+    assert.deepEqual(rows.map(row=>row.hash),['h1','h2','h1']);
+    assert.deepEqual(rows.at(-1).value,{content:1},'cache hash and value agree');
+  }finally{stop();}
+});
+
+test('a check whose spawn is delayed issues its read late and still cannot be overtaken by an older hub read',async()=>{
+  const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`,delayed=[],c=controlledFile(f);
+  const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
+  const owner=f.context(),spawn=owner.spawn;owner.spawn=(body,options)=>{delayed.push(()=>spawn.call(owner,body,options));return {cancel(){},is_done(){return false;}};};
+  try{
+    await c.drain(f.pump);
+    stop.verify(owner);assert.equal(c.calls.length,0,'the check has not started');
+    c.file.content=2;await f.batch(f.home,[path],{hidden:true});assert.equal(c.calls.length,1,'a hub read of v2 starts first');
+    c.file.content=3;delayed.shift()();await tick();assert.equal(c.calls.length,2,'the check reads v3 when it actually runs');
+    c.release(1);await f.pump();assert.equal(rows.at(-1).hash,'h3');
+    c.release(0);await f.pump();
+    assert.deepEqual(rows.map(row=>row.hash),['h1','h3'],'the older v2 answer is dropped');
+  }finally{stop();}
+});
+
+test('randomized interleavings of watch reads, checks, delayed spawns and file changes keep every subscriber in order',async()=>{
+  // Each seed is one interleaving: file writes (some restoring earlier contents, so hash hits happen),
+  // the watch event each write raises, checks whose spawn may be delayed, and native answers released
+  // in random order. Invariants: a subscriber never goes back to an older file state, hash and value
+  // always agree, and once the last watch event has settled the cache equals the file without any
+  // further check.
+  const seeded=seed=>()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
+  const only=Number(process.env.FEED_ORDER_SEED)||0;
+  for(let seed=only||1;seed<=(only||500);seed++){
+    const random=seeded(seed),pick=list=>list[Math.floor(random()*list.length)];
+    const f=await fixture(),path=`${f.home}/task-feed.json`,a=f.context(),b=f.context(),delayed=[];
+    const owner=f.context(),spawn=owner.spawn;
+    owner.spawn=(body,options)=>{if(random()<0.5){delayed.push(()=>spawn.call(owner,body,options));return {cancel(){},is_done(){return false;}};}return spawn.call(owner,body,options);};
+    const rows={a:[],b:[]},history=['h1'],c=controlledFile(f);
+    const stopA=f.io.subscribeJsonFile(a,path,snapshot=>rows.a.push(snapshot)),stopB=f.io.subscribeJsonFile(b,path,snapshot=>rows.b.push(snapshot));
+    let next=4,eventPending=false,failedLate=false;
+    const hub=()=>globalThis.__sixfoldFileFeedHubsV1.get(filePathKey(f.home)).hubs.get(filePathKey(f.home));
+    // One native event per write burst. A restarted watch can leave its retired wait first in line;
+    // only when that wait ignored the event is it delivered again, to the live wait.
+    // With no wait armed (a restarted watch whose spawn is still delayed) the event stays pending.
+    const event=async()=>{
+      for(let i=0;i<3;i++){
+        const ignored=hub().diagnostics().ignoredBatches;
+        try{await f.batch(f.home,[path],{hidden:true});}catch{return;}
+        if(hub().diagnostics().ignoredBatches===ignored){eventPending=false;failedLate=false;return;}
+      }
+    };
+    const settle=async()=>{for(let round=0;round<10;round++){while(delayed.length)delayed.shift()();await tick();await c.drain(f.pump);}await f.pump();};
+    try{
+      if(random()<0.5)await c.drain(f.pump);
+      for(let step=0;step<40;step++){
+        const action=pick(['write','write','event','event','verify','verify','spawn','release','release','release','pump']);
+        if(action==='write'){c.file.content=random()<0.7?pick([1,2,3]):next++;history.push(`h${c.file.content}`);eventPending=true;}
+        else if(action==='event'&&eventPending)await event();
+        else if(action==='verify')(random()<0.5?stopA:stopB).verify(owner);
+        else if(action==='spawn'&&delayed.length)delayed.splice(Math.floor(random()*delayed.length),1)[0]();
+        else if(action==='release'&&c.calls.length){const index=Math.floor(random()*c.calls.length);if(random()<0.15){c.fail(index);failedLate=true;}else c.release(index);}
+        else if(action==='pump')await f.wakeOnly();
+        if(process.env.FEED_ORDER_TRACE)console.error(step,action,'file',c.file.content,'cache',hub().snapshot(path)?.hash,hub().snapshot(path)?.status,'calls',c.calls.map(x=>`${x.seen}/${x.options?.hash}`).join(' '),'delayed',delayed.length,'pending',eventPending,failedLate);
+        await tick();
+      }
+      await settle();
+      if(eventPending)await event();
+      await settle();
+      const current=`h${c.file.content}`;
+      const matches=label=>{
+        const cached=hub().snapshot(path);
+        assert.equal(cached.hash,current,`seed ${seed}: hub cache hash matches the file ${label}`);
+        assert.equal(cached.status,'ready',`seed ${seed}: hub cache is ready ${label}`);
+        assert.deepEqual(cached.value,{content:c.file.content},`seed ${seed}: hub cache value matches the file ${label}`);
+      };
+      // A read that failed after the last event leaves the cache invalid until the next read; the
+      // check below is that next read.
+      if(!failedLate)matches('after the last event');
+      stopA.verify(owner);stopB.verify(owner);await settle();
+      matches('after the checks');
+      for(const [name,list] of Object.entries(rows)){
+        let position=0;
+        for(const row of list){
+          // A first read that failed before any good one carries no file state.
+          if(row.hash===null){assert.equal(row.status,'invalid');assert.equal(row.value,null);continue;}
+          const found=history.indexOf(row.hash,position);
+          assert(found>=0,`seed ${seed}: subscriber ${name} went back to ${row.hash} after position ${position} (${list.map(item=>item.hash).join(',')} | ${history.join(',')})`);
+          position=found;
+          assert.deepEqual(row.value,{content:Number(row.hash.slice(1))},`seed ${seed}: hash and value agree`);
+        }
+        assert.equal(list.at(-1)?.hash,current,`seed ${seed}: subscriber ${name} ends at the file`);
+        assert.equal(list.at(-1)?.status,'ready',`seed ${seed}: subscriber ${name} ends ready`);
+      }
+    }finally{stopA();stopB();}
+  }
+});
+
+test('after a failed read the same unchanged file brings the subscriber back to ready',async()=>{
+  const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`,c=controlledFile(f);
+  const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
+  try{
+    await c.drain(f.pump);assert.equal(rows.at(-1).status,'ready');
+    await f.batch(f.home,[path],{hidden:true});c.fail(0);await f.pump();
+    assert.equal(rows.at(-1).status,'invalid');assert.equal(rows.at(-1).hash,'h1');assert.deepEqual(rows.at(-1).value,{content:1},'the last good value is kept');
+    await f.batch(f.home,[path],{hidden:true});
+    assert.equal(c.calls[0].options.hash,null,'a cache that is not ready asks for the payload, not a hash hit');
+    await c.drain(f.pump);
+    assert.deepEqual(rows.map(row=>row.status),['ready','invalid','ready']);
+    assert.equal(rows.at(-1).hash,'h1');assert.deepEqual(rows.at(-1).value,{content:1});
   }finally{stop();}
 });

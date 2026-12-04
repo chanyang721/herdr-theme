@@ -1,10 +1,10 @@
 // A data-only shared subscription hub. Native adapters own filesystem I/O,
 // metadata/hash comparison and JSON parsing; no text is parsed in this module.
 const REGISTRY='__sixfoldFileFeedHubsV1';
-// Raised whenever a hub gains something callers rely on (heal, peek ages,
-// accept ordering). A shared hub left by an older copy with a lower value is
-// replaced, whatever its generation name says.
-export const FILE_HUB_API=2;
+// Raised whenever a hub gains something callers rely on (heal, peek ages, the
+// read ordering rule, readNow). A shared hub left by an older copy with a lower
+// value is replaced, whatever its generation name says.
+export const FILE_HUB_API=3;
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 const keyOf=value=>{
   if(typeof value!=='string'||!value)throw new TypeError('A file path is required');
@@ -28,8 +28,8 @@ export function immutable(value,seen=new Set()){
 export function createFileHub(adapter){
   if(typeof adapter?.readJson!=='function'||typeof adapter?.watch!=='function')throw new TypeError('readJson and watch adapters are required');
   const root=adapter.root,rootKey=keyOf(root),entries=new Map(),changes=new Set();
-  let disposed=false,watchTask=null,retryTask=null,watchToken=0,waitingToken=null,context=null;
-  const metrics={watchStarts:0,watchWaits:0,watchBatches:0,ignoredBatches:0,matchedFiles:0,nativeReads:0,readRequests:0,readCompletions:0,callbacks:0,fileCallbacks:0,changeCallbacks:0,rebinds:0,heals:0,errors:0,lastBatchAt:null,lastPaths:[],lastError:null,lastErrorPhase:null};
+  let disposed=false,watchTask=null,retryTask=null,watchToken=0,waitingToken=null,context=null,sequence=0;
+  const metrics={watchStarts:0,watchWaits:0,watchBatches:0,ignoredBatches:0,matchedFiles:0,nativeReads:0,readRequests:0,readCompletions:0,callbacks:0,fileCallbacks:0,changeCallbacks:0,rebinds:0,heals:0,staleAnswers:0,hashMismatches:0,errors:0,lastBatchAt:null,lastPaths:[],lastError:null,lastErrorPhase:null};
   const now=()=>typeof adapter.now==='function'?adapter.now():Date.now();
   const errors=(error,phase,path)=>{
     metrics.errors++;metrics.lastError=String(error?.message??error).slice(0,300);metrics.lastErrorPhase=phase;
@@ -70,11 +70,44 @@ export function createFileHub(adapter){
     const status=['ready','missing','invalid'].includes(result?.status)?result.status:'invalid';
     const hash=typeof result?.hash==='string'?result.hash:null;
     const changed=!entry.snapshot||entry.snapshot.status!==status||entry.snapshot.hash!==hash;
-    if(!changed)return;
+    if(!changed)return false;
     if(status==='ready'&&own(result,'value'))entry.value=immutable(result.value);
     entry.snapshot=Object.freeze({status,hash,value:entry.value,changed:true});
     entry.hash=hash;
     for(const listener of [...entry.listeners])deliver(entry,listener,entry.snapshot);
+    return true;
+  };
+  // One ordering rule for every read of a path, from the watch or from a
+  // caller's check. Each read takes a sequence number when its native call is
+  // issued, with the cache hash and sequence it asked against. An answer is
+  // applied only when its sequence is newer than the one that produced the
+  // cache. A hash hit (ready, no payload) is applied only when the cache is
+  // still exactly what was asked about; otherwise the path is read again.
+  // A cache that is not ready (a read failed or the file was invalid) asks
+  // without a hash, so the next good read brings its payload and status back.
+  const issue=entry=>({seq:++sequence,hash:entry.snapshot?.status==='ready'?entry.hash:null,base:entry.seq});
+  const apply=(entry,ticket,result)=>{
+    if(ticket.seq<=entry.seq){metrics.staleAnswers++;return 'stale';}
+    if(result?.status==='ready'&&!own(result,'value')){
+      if(entry.seq!==ticket.base||entry.snapshot?.status!=='ready'||entry.hash!==ticket.hash||result.hash!==ticket.hash){metrics.hashMismatches++;return 'mismatch';}
+      entry.seq=ticket.seq;return 'unchanged';
+    }
+    entry.seq=ticket.seq;
+    return publish(entry,result)?'changed':'unchanged';
+  };
+  const live=(entry,epoch)=>!disposed&&entry.epoch===epoch&&entries.get(entry.key)===entry;
+  const readOnce=async(entry,epoch)=>{
+    const ticket=issue(entry);
+    try{
+      metrics.nativeReads++;
+      const result=await adapter.readJson(entry.path,{hash:ticket.hash});
+      metrics.readCompletions++;
+      return live(entry,epoch)?apply(entry,ticket,result):'stale';
+    }catch(error){
+      if(entry.epoch!==epoch)return 'stale';
+      errors(error,'read',entry.path);
+      return live(entry,epoch)?apply(entry,ticket,{status:'invalid',hash:entry.hash,value:entry.value}):'stale';
+    }
   };
   const read=async(entry,again=false)=>{
     metrics.readRequests++;
@@ -83,20 +116,13 @@ export function createFileHub(adapter){
     const epoch=entry.epoch;
     entry.readSerial=(entry.readSerial??0)+1;entry.readSince=now();
     entry.reading=(async()=>{
+      let retried=false;
       do{
         entry.dirty=false;
-        try{
-          metrics.nativeReads++;
-          const result=await adapter.readJson(entry.path,{hash:entry.hash});
-          metrics.readCompletions++;
-          if(!disposed&&entry.epoch===epoch&&entries.get(entry.key)===entry)publish(entry,result);
-        }catch(error){
-          if(entry.epoch===epoch){
-            errors(error,'read',entry.path);
-            if(!disposed&&entries.get(entry.key)===entry)publish(entry,{status:'invalid',hash:entry.hash});
-          }
-        }
-      }while(entry.dirty&&!disposed&&entry.epoch===epoch&&entries.get(entry.key)===entry);
+        const outcome=await readOnce(entry,epoch);
+        // A rejected hash hit leaves the cache unconfirmed: read once more.
+        if(outcome==='mismatch'&&!retried){retried=true;entry.dirty=true;}
+      }while(entry.dirty&&live(entry,epoch));
     })().finally(()=>{if(entry.epoch===epoch)entry.reading=null;});
     return entry.reading;
   };
@@ -211,23 +237,21 @@ export function createFileHub(adapter){
       if(!taskDone(watchTask))return false;
       metrics.heals++;ensureWatch(cx);return true;
     },
-    // A value the caller read itself, with `started` from peek() taken before
-    // that read began. A hub read in flight that began no later could bring
-    // older data, so it is retired and the path read again afterwards (a hash
-    // hit when nothing changed). A read that began later is left to publish.
-    accept(path,result,{started=Infinity}={}){
+    // A read issued now by the caller, in the caller's own scope, independent
+    // of a hub read that may be stuck. It follows the same ordering rule; a
+    // rejected hash hit asks the hub to read the path again.
+    async readNow(path){
       const entry=entries.get(keyOf(path));
-      if(disposed||!entry||result?.status!=='ready'||typeof result.hash!=='string'||!own(result,'value'))return false;
-      const retire=Boolean(entry.reading)&&(entry.readSerial??0)<=started;
-      if(retire){entry.epoch++;entry.reading=null;entry.dirty=false;}
-      publish(entry,result);
-      if(retire)read(entry);
-      return true;
+      if(disposed||!entry)return 'missing';
+      const outcome=await readOnce(entry,entry.epoch);
+      if(outcome==='mismatch')read(entry,true);
+      return outcome;
     },
+    snapshot(path){return entries.get(keyOf(path))?.snapshot??null;},
     peek(path){
       const entry=entries.get(keyOf(path));
       // `read` names the outstanding read and `age` says how long it has run (ms).
-      return entry?Object.freeze({hash:entry.hash,pending:Boolean(entry.reading),read:entry.reading?entry.readSerial:null,started:entry.readSerial??0,
+      return entry?Object.freeze({hash:entry.hash,pending:Boolean(entry.reading),read:entry.reading?entry.readSerial:null,
         age:entry.reading?Math.max(0,now()-(entry.readSince??now())):0}):null;
     },
     rebind(next){
@@ -245,7 +269,7 @@ export function createFileHub(adapter){
       if(typeof callback!=='function')throw new TypeError('A callback is required');
       const key=keyOf(path);
       let entry=entries.get(key);
-      if(!entry){entry={key,path,listeners:new Set(),hash:null,value:null,snapshot:null,reading:null,dirty:false,epoch:0};entries.set(key,entry);}
+      if(!entry){entry={key,path,listeners:new Set(),hash:null,value:null,snapshot:null,reading:null,dirty:false,epoch:0,seq:0};entries.set(key,entry);}
       const listener={kind:'file',callback,cx};
       entry.listeners.add(listener);
       ensureWatch(cx);
