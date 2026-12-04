@@ -1,6 +1,10 @@
 // A data-only shared subscription hub. Native adapters own filesystem I/O,
 // metadata/hash comparison and JSON parsing; no text is parsed in this module.
 const REGISTRY='__sixfoldFileFeedHubsV1';
+// Raised whenever a hub gains something callers rely on (heal, peek ages,
+// accept ordering). A shared hub left by an older copy with a lower value is
+// replaced, whatever its generation name says.
+export const FILE_HUB_API=2;
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 const keyOf=value=>{
   if(typeof value!=='string'||!value)throw new TypeError('A file path is required');
@@ -14,7 +18,7 @@ const keyOf=value=>{
   return /^[a-z]:(?:\/|$)/i.test(key)||key.startsWith('//')?key.toLowerCase():key;
 };
 export const filePathKey=keyOf;
-function immutable(value,seen=new Set()){
+export function immutable(value,seen=new Set()){
   if(!value||typeof value!=='object'||seen.has(value))return value;
   seen.add(value);
   for(const key of Object.keys(value))immutable(value[key],seen);
@@ -25,7 +29,7 @@ export function createFileHub(adapter){
   if(typeof adapter?.readJson!=='function'||typeof adapter?.watch!=='function')throw new TypeError('readJson and watch adapters are required');
   const root=adapter.root,rootKey=keyOf(root),entries=new Map(),changes=new Set();
   let disposed=false,watchTask=null,retryTask=null,watchToken=0,waitingToken=null,context=null;
-  const metrics={watchStarts:0,watchWaits:0,watchBatches:0,ignoredBatches:0,matchedFiles:0,nativeReads:0,readRequests:0,readCompletions:0,callbacks:0,fileCallbacks:0,changeCallbacks:0,rebinds:0,errors:0,lastBatchAt:null,lastPaths:[],lastError:null,lastErrorPhase:null};
+  const metrics={watchStarts:0,watchWaits:0,watchBatches:0,ignoredBatches:0,matchedFiles:0,nativeReads:0,readRequests:0,readCompletions:0,callbacks:0,fileCallbacks:0,changeCallbacks:0,rebinds:0,heals:0,errors:0,lastBatchAt:null,lastPaths:[],lastError:null,lastErrorPhase:null};
   const now=()=>typeof adapter.now==='function'?adapter.now():Date.now();
   const errors=(error,phase,path)=>{
     metrics.errors++;metrics.lastError=String(error?.message??error).slice(0,300);metrics.lastErrorPhase=phase;
@@ -77,6 +81,7 @@ export function createFileHub(adapter){
     if(disposed||!entries.has(entry.key))return;
     if(entry.reading){if(again)entry.dirty=true;return entry.reading;}
     const epoch=entry.epoch;
+    entry.readSerial=(entry.readSerial??0)+1;entry.readSince=now();
     entry.reading=(async()=>{
       do{
         entry.dirty=false;
@@ -183,6 +188,7 @@ export function createFileHub(adapter){
     }
   };
   return {
+    apiVersion:FILE_HUB_API,
     get disposed(){return disposed;},
     diagnostics(){
       const files=[...entries.values()].map(entry=>Object.freeze({path:entry.path,hash:entry.hash,status:entry.snapshot?.status??null,subscriptions:entry.listeners.size,pending:Boolean(entry.reading),dirty:entry.dirty}));
@@ -190,6 +196,39 @@ export function createFileHub(adapter){
         root,fileSubscriptions:files.reduce((sum,file)=>sum+file.subscriptions,0),changeSubscriptions:changes.size,
         subscriptions:consumers().length,pending:files.filter(file=>file.pending).length,
         watchTaskPresent:Boolean(watchTask),watchTaskDone:taskDone(watchTask),watchWaiting:waitingToken===watchToken});
+    },
+    // The live copy's own timer calls this. A watch started by a retired copy
+    // is restarted under the caller once its task reports done; `force` also
+    // replaces a watch that still looks alive but missed a change the caller
+    // saw on disk. Unsubscribe handoff alone needs the retired copy's cleanup.
+    heal(cx,{force=false}={}){
+      if(disposed||!subscribed())return false;
+      if(force){
+        metrics.heals++;stop();retireReads();ensureWatch(cx);
+        for(const entry of entries.values())read(entry);
+        return true;
+      }
+      if(!taskDone(watchTask))return false;
+      metrics.heals++;ensureWatch(cx);return true;
+    },
+    // A value the caller read itself, with `started` from peek() taken before
+    // that read began. A hub read in flight that began no later could bring
+    // older data, so it is retired and the path read again afterwards (a hash
+    // hit when nothing changed). A read that began later is left to publish.
+    accept(path,result,{started=Infinity}={}){
+      const entry=entries.get(keyOf(path));
+      if(disposed||!entry||result?.status!=='ready'||typeof result.hash!=='string'||!own(result,'value'))return false;
+      const retire=Boolean(entry.reading)&&(entry.readSerial??0)<=started;
+      if(retire){entry.epoch++;entry.reading=null;entry.dirty=false;}
+      publish(entry,result);
+      if(retire)read(entry);
+      return true;
+    },
+    peek(path){
+      const entry=entries.get(keyOf(path));
+      // `read` names the outstanding read and `age` says how long it has run (ms).
+      return entry?Object.freeze({hash:entry.hash,pending:Boolean(entry.reading),read:entry.reading?entry.readSerial:null,started:entry.readSerial??0,
+        age:entry.reading?Math.max(0,now()-(entry.readSince??now())):0}):null;
     },
     rebind(next){
       if(disposed)throw new Error('File hub is disposed');
@@ -249,7 +288,10 @@ export function getSharedFileHub(adapter,{appHome=adapter.appHome??adapter.root,
   // already running service while adding explicitly configured roots.
   if(!current.hubs)current.hubs=new Map(current.hub?[[key,current.hub]]:[]);
   const existing=current.hubs.get(root);
-  if(existing&&!existing.disposed){existing.rebind(adapter);return existing;}
+  if(existing&&!existing.disposed){
+    if((existing.apiVersion??0)>=FILE_HUB_API){existing.rebind(adapter);return existing;}
+    existing.dispose();
+  }
   const hub=createFileHub(adapter);
   current.hubs.set(root,hub);
   if(root===key)current.hub=hub;
