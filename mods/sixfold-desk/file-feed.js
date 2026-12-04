@@ -83,11 +83,13 @@ export function createFileHub(adapter){
   // applied only when its sequence is newer than the one that produced the
   // cache. A hash hit (ready, no payload) is applied only when the cache is
   // still exactly what was asked about; otherwise the path is read again.
-  const issue=entry=>({seq:++sequence,hash:entry.hash,base:entry.seq});
+  // A cache that is not ready (a read failed or the file was invalid) asks
+  // without a hash, so the next good read brings its payload and status back.
+  const issue=entry=>({seq:++sequence,hash:entry.snapshot?.status==='ready'?entry.hash:null,base:entry.seq});
   const apply=(entry,ticket,result)=>{
     if(ticket.seq<=entry.seq){metrics.staleAnswers++;return 'stale';}
     if(result?.status==='ready'&&!own(result,'value')){
-      if(entry.seq!==ticket.base||entry.hash!==ticket.hash||result.hash!==ticket.hash){metrics.hashMismatches++;return 'mismatch';}
+      if(entry.seq!==ticket.base||entry.snapshot?.status!=='ready'||entry.hash!==ticket.hash||result.hash!==ticket.hash){metrics.hashMismatches++;return 'mismatch';}
       entry.seq=ticket.seq;return 'unchanged';
     }
     entry.seq=ticket.seq;
