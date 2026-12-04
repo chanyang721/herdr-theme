@@ -574,9 +574,10 @@ test('a same-generation hub from an older copy with a lower API number is replac
 function controlledFile(f,initial=1){
   const file={content:initial},calls=[];
   const answer=(content,options)=>{const hash=`h${content}`;return options?.hash===hash?{status:'ok',hash,changed:false,value:null}:{status:'ok',hash,changed:true,value:{content}};};
-  f.reader((_path,options)=>{const seen=file.content;return new Promise(resolve=>calls.push({options,seen,resolve:()=>resolve(answer(seen,options))}));});
+  f.reader((_path,options)=>{const seen=file.content;return new Promise((resolve,reject)=>calls.push({options,seen,resolve:()=>resolve(answer(seen,options)),fail:()=>reject(Error('fixture read failure'))}));});
   return {file,calls,
     release(index=0){const [call]=calls.splice(index,1);call.resolve();},
+    fail(index=0){const [call]=calls.splice(index,1);call.fail();},
     async drain(pump){for(let round=0;round<50&&calls.length;round++){while(calls.length)calls.shift().resolve();await pump();}assert.equal(calls.length,0,'reads settle');}};
 }
 
@@ -618,23 +619,24 @@ test('randomized interleavings of watch reads, checks, delayed spawns and file c
   // always agree, and once the last watch event has settled the cache equals the file without any
   // further check.
   const seeded=seed=>()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return ((t^t>>>14)>>>0)/4294967296;};
-  for(let seed=1;seed<=500;seed++){
+  const only=Number(process.env.FEED_ORDER_SEED)||0;
+  for(let seed=only||1;seed<=(only||500);seed++){
     const random=seeded(seed),pick=list=>list[Math.floor(random()*list.length)];
     const f=await fixture(),path=`${f.home}/task-feed.json`,a=f.context(),b=f.context(),delayed=[];
     const owner=f.context(),spawn=owner.spawn;
     owner.spawn=(body,options)=>{if(random()<0.5){delayed.push(()=>spawn.call(owner,body,options));return {cancel(){},is_done(){return false;}};}return spawn.call(owner,body,options);};
     const rows={a:[],b:[]},history=['h1'],c=controlledFile(f);
     const stopA=f.io.subscribeJsonFile(a,path,snapshot=>rows.a.push(snapshot)),stopB=f.io.subscribeJsonFile(b,path,snapshot=>rows.b.push(snapshot));
-    let next=4,eventPending=false;
+    let next=4,eventPending=false,failedLate=false;
     const hub=()=>globalThis.__sixfoldFileFeedHubsV1.get(filePathKey(f.home)).hubs.get(filePathKey(f.home));
     // One native event per write burst. A restarted watch can leave its retired wait first in line;
     // only when that wait ignored the event is it delivered again, to the live wait.
+    // With no wait armed (a restarted watch whose spawn is still delayed) the event stays pending.
     const event=async()=>{
-      eventPending=false;
       for(let i=0;i<3;i++){
         const ignored=hub().diagnostics().ignoredBatches;
-        try{await f.batch(f.home,[path],{hidden:true});}catch{break;}
-        if(hub().diagnostics().ignoredBatches===ignored)break;
+        try{await f.batch(f.home,[path],{hidden:true});}catch{return;}
+        if(hub().diagnostics().ignoredBatches===ignored){eventPending=false;failedLate=false;return;}
       }
     };
     const settle=async()=>{for(let round=0;round<10;round++){while(delayed.length)delayed.shift()();await tick();await c.drain(f.pump);}await f.pump();};
@@ -646,27 +648,54 @@ test('randomized interleavings of watch reads, checks, delayed spawns and file c
         else if(action==='event'&&eventPending)await event();
         else if(action==='verify')(random()<0.5?stopA:stopB).verify(owner);
         else if(action==='spawn'&&delayed.length)delayed.splice(Math.floor(random()*delayed.length),1)[0]();
-        else if(action==='release'&&c.calls.length)c.release(Math.floor(random()*c.calls.length));
+        else if(action==='release'&&c.calls.length){const index=Math.floor(random()*c.calls.length);if(random()<0.15){c.fail(index);failedLate=true;}else c.release(index);}
         else if(action==='pump')await f.wakeOnly();
+        if(process.env.FEED_ORDER_TRACE)console.error(step,action,'file',c.file.content,'cache',hub().snapshot(path)?.hash,hub().snapshot(path)?.status,'calls',c.calls.map(x=>`${x.seen}/${x.options?.hash}`).join(' '),'delayed',delayed.length,'pending',eventPending,failedLate);
         await tick();
       }
       await settle();
       if(eventPending)await event();
       await settle();
-      const current=`h${c.file.content}`,cached=hub().snapshot(path);
-      assert.equal(cached.hash,current,`seed ${seed}: hub cache hash matches the file after the last event`);
-      assert.deepEqual(cached.value,{content:c.file.content},`seed ${seed}: hub cache value matches the file`);
+      const current=`h${c.file.content}`;
+      const matches=label=>{
+        const cached=hub().snapshot(path);
+        assert.equal(cached.hash,current,`seed ${seed}: hub cache hash matches the file ${label}`);
+        assert.equal(cached.status,'ready',`seed ${seed}: hub cache is ready ${label}`);
+        assert.deepEqual(cached.value,{content:c.file.content},`seed ${seed}: hub cache value matches the file ${label}`);
+      };
+      // A read that failed after the last event leaves the cache invalid until the next read; the
+      // check below is that next read.
+      if(!failedLate)matches('after the last event');
       stopA.verify(owner);stopB.verify(owner);await settle();
+      matches('after the checks');
       for(const [name,list] of Object.entries(rows)){
         let position=0;
         for(const row of list){
+          // A first read that failed before any good one carries no file state.
+          if(row.hash===null){assert.equal(row.status,'invalid');assert.equal(row.value,null);continue;}
           const found=history.indexOf(row.hash,position);
           assert(found>=0,`seed ${seed}: subscriber ${name} went back to ${row.hash} after position ${position} (${list.map(item=>item.hash).join(',')} | ${history.join(',')})`);
           position=found;
           assert.deepEqual(row.value,{content:Number(row.hash.slice(1))},`seed ${seed}: hash and value agree`);
         }
         assert.equal(list.at(-1)?.hash,current,`seed ${seed}: subscriber ${name} ends at the file`);
+        assert.equal(list.at(-1)?.status,'ready',`seed ${seed}: subscriber ${name} ends ready`);
       }
     }finally{stopA();stopB();}
   }
+});
+
+test('after a failed read the same unchanged file brings the subscriber back to ready',async()=>{
+  const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`,c=controlledFile(f);
+  const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
+  try{
+    await c.drain(f.pump);assert.equal(rows.at(-1).status,'ready');
+    await f.batch(f.home,[path],{hidden:true});c.fail(0);await f.pump();
+    assert.equal(rows.at(-1).status,'invalid');assert.equal(rows.at(-1).hash,'h1');assert.deepEqual(rows.at(-1).value,{content:1},'the last good value is kept');
+    await f.batch(f.home,[path],{hidden:true});
+    assert.equal(c.calls[0].options.hash,null,'a cache that is not ready asks for the payload, not a hash hit');
+    await c.drain(f.pump);
+    assert.deepEqual(rows.map(row=>row.status),['ready','invalid','ready']);
+    assert.equal(rows.at(-1).hash,'h1');assert.deepEqual(rows.at(-1).value,{content:1});
+  }finally{stop();}
 });
