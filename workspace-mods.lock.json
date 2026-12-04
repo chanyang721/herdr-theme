@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/chanyang721/herdr-workspace-mods.git",
-  "commit": "7a4610578680759fa36d59b64b6f375a30bdfdb8",
+  "commit": "1b4f49ad4a86cc0d2dbf60e3f943263ce08be5d6",
   "mods": {
     "agent-usage": "agent-usage/mods/agent-usage",
     "cli-status": "cli-status/mods/cli-status",
