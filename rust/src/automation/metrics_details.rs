@@ -390,3 +390,110 @@ pub(super) fn sample(state: &Path) -> Result<Value> {
     Ok(reading)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[allow(deprecated)]
+    fn p(pid: u32, ppid: u32, start: u64, cpu: u64, memory: u64) -> Process {
+        Process {
+            pid,
+            ppid,
+            started: (start, 0),
+            observed_ticks: unsafe { libc::mach_absolute_time() },
+            cpu_ticks: cpu,
+            memory,
+            name: "test".into(),
+        }
+    }
+    #[test]
+    fn deltas_reject_pid_reuse_resets_and_zero_intervals() {
+        let a = p(2, 1, 1, 100, 10);
+        assert_eq!(
+            cpu_delta(&a, &p(2, 1, 1, 200_000_100, 10), 200_000_000),
+            Some(100.)
+        );
+        assert_eq!(cpu_delta(&a, &p(2, 1, 2, 300, 10), 200), None);
+        assert_eq!(cpu_delta(&a, &p(2, 1, 1, 99, 10), 200), None);
+        assert_eq!(cpu_delta(&a, &a, 0), None);
+        assert_eq!(
+            core_deltas(&[[10, 10, 80, 0]], &[[30, 15, 155, 0]]),
+            Some(vec![25.])
+        );
+        assert_eq!(core_deltas(&[], &[]), None);
+        assert_eq!(core_deltas(&[[1, 1, 1, 1]], &[[1, 1, 1, 1]]), None);
+    }
+    #[test]
+    fn process_selection_preserves_both_rankings_without_duplicates() {
+        let before: BTreeMap<_, _> = (2..42)
+            .map(|i| (i, p(i, 1, 1, 0, i as u64 * 1024)))
+            .collect();
+        let after: BTreeMap<_, _> = (2..42)
+            .map(|i| {
+                let mut item = p(i, 1, 1, (42 - i) as u64 * 1000, i as u64 * 1024);
+                item.observed_ticks = before[&i].observed_ticks + 1_000_000;
+                (i, item)
+            })
+            .collect();
+        let rows = top_processes(&before, &after, &BTreeMap::new());
+        assert_eq!(rows.len(), 20);
+        assert!(rows.iter().any(|r| r["pid"] == 2));
+        assert!(rows.iter().any(|r| r["pid"] == 41));
+        assert!(rows.iter().all(|r| r.get("session").is_none()));
+        let ids: BTreeSet<_> = rows.iter().map(|r| r["pid"].as_u64()).collect();
+        assert_eq!(ids.len(), rows.len());
+    }
+    #[test]
+    fn ancestry_stops_on_cycles_missing_nodes_and_reused_pid() {
+        let mut table = BTreeMap::from([(2, p(2, 1, 1, 0, 0)), (3, p(3, 2, 2, 0, 0))]);
+        let roots = BTreeMap::from([(2, "session-a".to_owned())]);
+        assert_eq!(session(3, &table, &table, &roots), Some("session-a".into()));
+        let mut changed = table.clone();
+        changed.get_mut(&2).unwrap().started = (3, 0);
+        assert_eq!(session(3, &table, &changed, &roots), None);
+        table.get_mut(&2).unwrap().ppid = 3;
+        assert_eq!(session(3, &table, &table, &BTreeMap::new()), None);
+        table.remove(&2);
+        assert_eq!(session(3, &table, &table, &roots), None);
+    }
+    #[test]
+    fn labels_never_include_arguments_or_control_characters() {
+        assert_eq!(
+            name(
+                &b"/bin/test\n\0"
+                    .iter()
+                    .map(|c| *c as libc::c_char)
+                    .collect::<Vec<_>>()
+            ),
+            "test"
+        );
+        assert_eq!(
+            session_label(
+                &json!({"status":{"app":"codex"},"labels":{"where":"Workspace / Tab"},"argv":["secret"]}),
+                "t1"
+            ),
+            "Codex · Workspace / Tab"
+        );
+        assert_eq!(
+            session_label(&json!({"status":{"app":"claude-code"}}), "t2"),
+            "Claude · t2"
+        );
+    }
+    #[test]
+    fn native_detail_sample_is_bounded_and_has_no_command_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let value = sample(&dir.path().join("cpu.json")).unwrap();
+        assert!((0. ..=100.).contains(&value["cpu"].as_f64().unwrap()));
+        assert!(value["details"]["cores"]
+            .as_array()
+            .is_some_and(|cores| !cores.is_empty()));
+        assert!(value["details"]["processes"].as_array().unwrap().len() <= 20);
+        assert!(value["details"]["swap"]["used"].as_u64().is_some());
+        assert!(value["details"]["processes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("argv").is_none()
+                && row.get("cwd").is_none()
+                && row.get("command").is_none()));
+    }
+}

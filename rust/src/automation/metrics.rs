@@ -313,6 +313,14 @@ mod tests {
         assert!(parse_macos("No stats").is_none());
         assert_eq!(remote("bad/name"), json!({"error":"Invalid machine name"}));
     }
+    #[test]
+    fn remote_details_never_fall_back_to_local_counters() {
+        let value = collect(&strings(&["--machine", "bad/name", "--details"]));
+        assert_eq!(value["error"], "Invalid machine name");
+        assert_eq!(value["details"]["available"], false);
+        assert!(value.get("cpu").is_none());
+        assert!(value["details"].get("processes").is_none());
+    }
     #[cfg(target_os = "macos")]
     #[test]
     fn local_mac_reading_uses_tick_deltas_and_keeps_its_shape() {

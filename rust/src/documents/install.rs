@@ -1277,6 +1277,31 @@ pub fn preview_install(
 mod tests {
     use super::*;
     #[test]
+    fn metrics_adapter_keeps_detail_flags_and_exec_timeout() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("main.js");
+        for tail in ["])", ",...(details?['--details']:[])],{timeout:8000})"] {
+            fs::write(
+                &source,
+                format!("exec('python3',[`${{appHome()}}/mods/system-metrics/sample.py`{tail}"),
+            )
+            .unwrap();
+            let adapted = String::from_utf8(
+                source_payload(&source, Path::new("mods/system-metrics/main.js")).unwrap(),
+            )
+            .unwrap();
+            assert!(!adapted.contains("sample.py"));
+            assert!(!adapted.contains("python3"));
+            assert!(adapted.ends_with(&format!("['pinned_system_metrics'{tail}")));
+        }
+        fs::write(
+            &source,
+            "exec('python3',[`${appHome()}/mods/system-metrics/other-sample.py`])",
+        )
+        .unwrap();
+        assert!(source_payload(&source, Path::new("mods/system-metrics/main.js")).is_err());
+    }
+    #[test]
     fn seed_does_not_replace_existing_rules() {
         let document =
             json!({"spaces":[{"id":"a","name":"Test"},{"id":"remote/a","machine":"remote"}]});
