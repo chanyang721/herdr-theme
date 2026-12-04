@@ -1,6 +1,9 @@
 //! Native equivalent of the pinned Workspace Mods counters (including remote reads).
 use crate::common::*;
 use serde_json::{json, Value};
+#[cfg(target_os = "macos")]
+#[path = "metrics_details.rs"]
+mod details;
 const WINDOWS:&str="powershell -NoProfile -NonInteractive -Command \"$c=(Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average;$o=Get-CimInstance Win32_OperatingSystem;Write-Output (\\\"WIN {0} {1} {2}\\\" -f $c,$o.FreePhysicalMemory,$o.TotalVisibleMemorySize)\"";
 const MACOS:&str="sh -c 'echo MAC; /usr/bin/top -l 2 -s 1 -n 0 | grep \"CPU usage\" | tail -1; /usr/bin/vm_stat; /usr/sbin/sysctl -n hw.memsize'";
 fn round1(v: f64) -> f64 {
@@ -156,26 +159,13 @@ mod mac {
     use serde_json::{json, Value};
     use std::{fs, path::Path};
     #[allow(deprecated)]
-    fn host() -> libc::mach_port_t {
+    pub(super) fn host() -> libc::mach_port_t {
         unsafe { libc::mach_host_self() }
     }
     pub fn ticks(host: libc::mach_port_t) -> Result<[u64; 4]> {
-        let mut info = libc::host_cpu_load_info {
-            cpu_ticks: [0; libc::CPU_STATE_MAX as usize],
-        };
-        let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
-        let code = unsafe {
-            libc::host_statistics(
-                host,
-                libc::HOST_CPU_LOAD_INFO,
-                &mut info as *mut _ as libc::host_info_t,
-                &mut count,
-            )
-        };
-        if code != libc::KERN_SUCCESS {
-            return Err(format!("host_statistics failed: {code}").into());
-        }
-        Ok(info.cpu_ticks.map(u64::from))
+        // host_statistics(HOST_CPU_LOAD_INFO) may return rate-limited cached data.
+        // Per-processor counters are uncached and also power the detail view.
+        super::details::core_ticks(host).map(|cores| super::details::total_ticks(&cores))
     }
     /// Busy percent between two readings, or None when no tick elapsed.
     pub fn busy(before: [u64; 4], after: [u64; 4]) -> Option<f64> {
@@ -238,7 +228,7 @@ mod mac {
         }
         (ticks.len() == 4).then_some(out)
     }
-    fn remember(state: &Path, ticks: [u64; 4], now_ms: f64) {
+    pub(super) fn remember(state: &Path, ticks: [u64; 4], now_ms: f64) {
         let Some(dir) = state.parent() else { return };
         let _ = fs::create_dir_all(dir);
         let Ok(mut file) = tempfile::NamedTempFile::new_in(dir) else {
@@ -262,6 +252,9 @@ mod mac {
         }
         remember(state, after, crate::common::now() * 1000.);
         let cpu = cpu.ok_or("CPU sample unavailable")?;
+        reading(host, cpu)
+    }
+    pub(super) fn reading(host: libc::mach_port_t, cpu: f64) -> Result<Value> {
         Ok(
             json!({"cpu":round1(cpu.clamp(0., 100.)),"memory":used_memory(host)?,"total":memsize()?,"memoryDefinition":"active + wired + compressed physical pages"}),
         )
@@ -281,13 +274,28 @@ fn sample() -> Result<Value> {
         Ok(json!({"error":"System metrics currently supports macOS and Windows only"}))
     }
 }
-pub fn run(args: &[String]) -> Result<()> {
-    let reading = if let Some(machine) = option(args, "--machine") {
+fn collect(args: &[String]) -> Value {
+    let detailed = args.iter().any(|arg| arg == "--details");
+    let mut reading = if let Some(machine) = option(args, "--machine") {
         remote(&machine)
     } else {
+        #[cfg(target_os = "macos")]
+        if detailed {
+            details::sample(&app_home().join("data/system-metrics/cpu-ticks.json"))
+                .unwrap_or_else(|e| json!({"error":e.to_string()}))
+        } else {
+            sample().unwrap_or_else(|e| json!({"error":e.to_string()}))
+        }
+        #[cfg(not(target_os = "macos"))]
         sample().unwrap_or_else(|e| json!({"error":e.to_string()}))
     };
-    print(&reading)
+    if detailed && (option(args, "--machine").is_some() || !cfg!(target_os = "macos")) {
+        reading["details"] = json!({"available":false,"reason":"Detailed metrics are available on the local macOS computer only"});
+    }
+    reading
+}
+pub fn run(args: &[String]) -> Result<()> {
+    print(&collect(args))
 }
 #[cfg(test)]
 mod tests {

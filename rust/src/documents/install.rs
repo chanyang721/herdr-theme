@@ -13,9 +13,11 @@ pub fn source_payload(source: &Path, relative: &Path) -> Result<Vec<u8>> {
     if rel == "mods/system-metrics/main.js" {
         let text = String::from_utf8(bytes)?;
         let pattern = regex::Regex::new(
-            r#"exec\(\s*['"]python3?['"]\s*,\s*\[\s*`\$\{appHome\(\)\}/mods/system-metrics/sample\.py`\s*\]\s*\)"#,
+            r#"exec\(\s*['"]python3?['"]\s*,\s*\[\s*`\$\{appHome\(\)\}/mods/system-metrics/sample\.py`"#,
         )?;
-        let replacement = r#"exec(`${appHome()}/scripts/sixfold/herdr-theme${/^(?:[A-Za-z]:[\\/]|\\\\)/.test(appHome())?'.exe':''}`,['pinned_system_metrics'])"#;
+        // Replace only the executable and first argument. Keep optional flags
+        // (including the detail request) and exec options exactly as authored.
+        let replacement = r#"exec(`${appHome()}/scripts/sixfold/herdr-theme${/^(?:[A-Za-z]:[\\/]|\\\\)/.test(appHome())?'.exe':''}`,['pinned_system_metrics'"#;
         let text = pattern
             .replace_all(&text, regex::NoExpand(replacement))
             .into_owned();

@@ -148,7 +148,7 @@ pub fn prepare(command: &str, args: &[String]) -> Result<Option<Vec<String>>> {
         "collect_workflow" => (&[], &["--once"]),
         "demo_agent" => (&[], &[]),
         "tui_bridge" => (&["--pane", "--session", "--herdr"], &[]),
-        "pinned_system_metrics" => (&["--machine"], &[]),
+        "pinned_system_metrics" => (&["--machine"], &["--details"]),
         _ => unreachable!(),
     };
     let (normalized, pos, unknown) = parse(args, values, flags, command)?;

@@ -116,6 +116,11 @@ Headers show model, state and session usage. Current Claude task-list and child-
 
 These are optional Workspace Mods integrations. Services shown in a screenshot are not automatically authenticated by installing the theme.
 
+Click CPU/RAM to open details sharing the strip's sample. Local macOS details
+show per-core CPU, swap, top processes, and verified Herdr session associations.
+Detailed collection runs only while the window is open.
+See [resource details and support](docs/system-metrics.md).
+
 ### Project documents
 
 | Finder | 문서 tab |
