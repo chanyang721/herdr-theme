@@ -192,8 +192,8 @@ function hubFor(root=native.appHome()){
     start:(body,options,owner)=>owner.spawn(body,options),
     schedule:(ms,fn,owner)=>owner.timer.after(ms,fn,{owner:null}),
     onError:()=>{metrics.errors++;},
-  // v3: hubs gained heal/peek. A v2 hub left by an older copy is disposed and
-  // replaced rather than reused without them.
+  // v3: hubs gained heal/peek, so a v2 hub is replaced. Within a generation a
+  // hub older than FILE_HUB_API (file-feed.js) is replaced as well.
   },{appHome:home,generation:'panel-files-v3'});
 }
 
@@ -253,6 +253,8 @@ function verifier(owned,path,root){
     if(!owned.live()||!typedFileReadsAvailable()||(checking&&at-checking<60000))return false;
     checking=at;
     const mine=++token,revision=owned.state.revision,delivered=owned.state.hash;
+    // Hub reads started up to now may finish with data older than this read.
+    let started=Infinity;try{started=hubFor(root).peek?.(path)?.started??Infinity;}catch{/* checked again below */}
     const check=async()=>{
       try{
         metrics.verifyReads++;
@@ -275,7 +277,7 @@ function verifier(owned,path,root){
         // Order against the hub: a hub read that started before this one is retired
         // so its older answer cannot follow this delivery.
         // A forced restart already started a newer read of its own, so it is left to finish.
-        if(!restarted&&typeof hub.accept==='function')hub.accept(path,{status:'ready',hash:result.hash,value:result.value});
+        if(!restarted&&typeof hub.accept==='function')hub.accept(path,{status:'ready',hash:result.hash,value:result.value},{started});
         const snapshot=Object.freeze({status:'ready',hash:result.hash,value:immutable(result.value),changed:true});
         owned.state.revision++;
         try{owned.receiver.enqueue(owned.deliver,snapshot);}catch{metrics.enqueueFailures++;}
