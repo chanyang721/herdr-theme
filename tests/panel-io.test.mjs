@@ -396,7 +396,7 @@ test('the sidebar drains stale deliveries and verifies the task feed only from a
   assert(Number(main.match(/const FEED_VERIFY_MS=(\d+);/)[1])>=30000);
 });
 
-test('a dead shared watch is restarted even when the file stops changing after one repair',async()=>{
+test('a repair brings the hub up to date, so an unchanged file causes no needless watch restart',async()=>{
   const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`;
   const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
   try{
@@ -404,10 +404,10 @@ test('a dead shared watch is restarted even when the file stops changing after o
     f.reader(async(_path,options)=>options.hash==='v2'?{status:'ok',hash:'v2',changed:false,value:null}:{status:'ok',hash:'v2',changed:true,value:{n:2}});
     const before=f.io.panelIoDiagnostics().watchRestarts,watches=f.watchCalls.length;
     stop.verify(cx);await f.pump();assert.equal(rows.at(-1).hash,'v2');
-    stop.verify(cx);await f.pump();
+    stop.verify(cx);await f.pump();stop.verify(cx);await f.pump();
     assert.equal(rows.length,2,'the unchanged file is not delivered again');
-    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before+1,'the hub still held the old hash, so its watch restarts');
-    assert.equal(f.watchCalls.length,watches+1);
+    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before,'the hub took the repaired value, so it is not behind');
+    assert.equal(f.watchCalls.length,watches);
   }finally{stop();}
 });
 
@@ -464,10 +464,11 @@ test('a late verify answer never replaces newer data delivered meanwhile, nor do
   }finally{Date.now=realNow;stop();}
 });
 
-test('a read stuck in the shared hub is dropped after two checks and every subscription is reread',async()=>{
+test('a hub read outstanding past the bound restarts the hub and every subscription is reread',async()=>{
   const f=await fixture(),cx=f.context(),feed=[],other=[],path=`${f.home}/task-feed.json`,otherPath=`${f.home}/other.json`;
   const stopFeed=f.io.subscribeJsonFile(cx,path,snapshot=>feed.push(snapshot));
   const stopOther=f.io.subscribeJsonFile(cx,otherPath,snapshot=>other.push(snapshot));
+  const realNow=Date.now;let clock=realNow();Date.now=()=>clock;
   try{
     await f.pump();assert.equal(feed.length,1);assert.equal(other.length,1);
     let hang=true;
@@ -478,13 +479,72 @@ test('a read stuck in the shared hub is dropped after two checks and every subsc
     });
     await f.batch(f.home,[path]);
     const before=f.io.panelIoDiagnostics().watchRestarts,watches=f.watchCalls.length;
-    stopFeed.verify(cx);await f.pump();
-    assert.equal(feed.at(-1).hash,'feed-2','this subscriber is repaired at once');
-    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before);
-    stopFeed.verify(cx);await f.pump();
-    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before+1,'the same read still pending at the next check restarts the hub');
+    clock+=21000;stopFeed.verify(cx);await f.pump();
+    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before+1,'a read outstanding past the bound restarts the hub at once');
+    assert.equal(feed.at(-1).hash,'feed-2','this subscriber is repaired');
     assert.equal(f.watchCalls.length,watches+1);
     assert.equal(other.at(-1).hash,'other-2','other subscriptions are reread too');
-    assert.equal(feed.length,2,'the reread of an already repaired file is not delivered twice');
-  }finally{stopFeed();stopOther();}
+    assert(feed.every((row,index)=>index===0||row.hash!==feed[index-1].hash),'no duplicate deliveries');
+  }finally{Date.now=realNow;stopFeed();stopOther();}
+});
+
+test('a hub read that started before a verify cannot bring its older value back afterwards',async()=>{
+  const f=await fixture(),cx=f.context(),rows=[],peer=[],path=`${f.home}/task-feed.json`;
+  const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
+  const other=f.io.subscribeJsonFile(f.context(),path,snapshot=>peer.push(snapshot));
+  try{
+    await f.pump();
+    const held=[];let hold=true;
+    f.reader(async(_path,options)=>{
+      if(hold){hold=false;return new Promise(resolve=>held.push(resolve));}
+      return options.hash==='v3'?{status:'ok',hash:'v3',changed:false,value:null}:{status:'ok',hash:'v3',changed:true,value:{n:3}};
+    });
+    await f.batch(f.home,[path]);assert.equal(held.length,1,'the hub read of v2 is in flight');
+    stop.verify(cx);await f.pump();
+    assert.equal(rows.at(-1).value.n,3,'verify delivered v3');
+    assert.equal(peer.at(-1).value.n,3,'the hub cache moved to v3 for its other subscribers too');
+    held.shift()({status:'ok',hash:'v2',changed:true,value:{n:2}});await f.pump();
+    assert.equal(rows.at(-1).value.n,3,'the earlier hub read is dropped, not published after v3');
+    assert.equal(peer.at(-1).value.n,3);
+    assert(rows.every((row,index)=>index===0||row.hash!==rows[index-1].hash),'no duplicate deliveries');
+    f.reader(async()=>({status:'ok',hash:'v4',changed:true,value:{n:4}}));
+    await f.batch(f.home,[path]);assert.equal(rows.at(-1).value.n,4,'the hub keeps working afterwards');
+  }finally{stop();other();}
+});
+
+test('a change that arrived during a retired hub read is read again',async()=>{
+  const {createFileHub}=await import(new URL('../mods/sixfold-desk/file-feed.js',import.meta.url).href);
+  const pending=[],rows=[];let reader=async()=>({status:'ready',hash:'one',value:{n:1}});
+  const hub=createFileHub({root:'/demo/views',readJson:(...args)=>reader(...args),watch:()=>new Promise(resolve=>pending.push(resolve)),
+    start(body){Promise.resolve(body());return {cancel(){},is_done(){return false;}};}});
+  hub.subscribe('/demo/views/feed.json',value=>rows.push(value),{id:'a'});await new Promise(r=>setImmediate(r));
+  let release;reader=()=>new Promise(resolve=>{release=resolve;});
+  await hub.refresh('/demo/views/feed.json').constructor.resolve();hub.refresh('/demo/views/feed.json');hub.refresh('/demo/views/feed.json');
+  reader=async()=>({status:'ready',hash:'five',value:{n:5}});
+  assert.equal(hub.accept('/demo/views/feed.json',{status:'ready',hash:'four',value:{n:4}}),true);
+  await new Promise(r=>setImmediate(r));
+  release({status:'ready',hash:'two',value:{n:2}});await new Promise(r=>setImmediate(r));
+  assert.deepEqual(rows.map(row=>row.value.n),[1,4,5],'retired answer dropped, the dirty change reread');
+  assert.equal(hub.accept('/demo/views/missing.json',{status:'ready',hash:'x',value:{}}),false);
+  hub.dispose();
+});
+
+test('a hub read in flight only briefly is retired by a repair instead of restarting the hub',async()=>{
+  const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`;
+  const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
+  const realNow=Date.now;let clock=realNow();Date.now=()=>clock;
+  try{
+    await f.pump();let hang=true;
+    f.reader(async(_path,options)=>{
+      if(hang){hang=false;return new Promise(()=>{});}
+      return options.hash==='v2'?{status:'ok',hash:'v2',changed:false,value:null}:{status:'ok',hash:'v2',changed:true,value:{n:2}};
+    });
+    await f.batch(f.home,[path]);
+    const before=f.io.panelIoDiagnostics().watchRestarts;
+    clock+=5000;stop.verify(cx);await f.pump();
+    assert.equal(rows.at(-1).hash,'v2');
+    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before,'a 5 s read is not treated as stuck');
+    clock+=30000;stop.verify(cx);await f.pump();
+    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before,'the repair already retired that read');
+  }finally{Date.now=realNow;stop();}
 });

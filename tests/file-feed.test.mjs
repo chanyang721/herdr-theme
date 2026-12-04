@@ -317,7 +317,7 @@ test('heal restarts a watch whose starter retired without unsubscribing, and for
   old.starts[0].task.done=true;
   assert.equal(hub.heal(liveCx),true);await tick();
   assert.equal(fresh.starts.length,1);assert.equal(fresh.starts[0].cx,liveCx);
-  assert.deepEqual(hub.peek('/demo/views/feed.json'),{hash:'one',pending:false,read:null});
+  assert.deepEqual(hub.peek('/demo/views/feed.json'),{hash:'one',pending:false,read:null,age:0});
   assert.equal(hub.peek('/demo/views/other.json'),null);
   fresh.set({status:'ready',hash:'two',value:{n:2}});
   assert.equal(hub.heal(liveCx,{force:true}),true);await tick();
