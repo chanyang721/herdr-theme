@@ -1,7 +1,7 @@
 import * as native from 'herdr';
 import {createHash} from 'crypto';
 import {Buffer} from 'buffer';
-import {getSharedFileHub,filePathKey,immutable} from './file-feed.js';
+import {getSharedFileHub,filePathKey} from './file-feed.js';
 
 const previousText=globalThis.__sixfoldJsonCompatibility??=new Map();
 const metrics=globalThis.__sixfoldJsonMetrics??={nativeReads:0,compatibilityReads:0,errors:0};
@@ -202,11 +202,10 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
   const receiver=fileDelivery(cx);let live=true;
   const paths=new Map();let invalidated=false;
   const prefixKey=prefix===null?null:filePathKey(prefix);
-  const state={hash:null,status:null,revision:0};
+  const state={hash:null,status:null};
   // The hub drops a subscriber whose callback throws. A failed wake schedule
   // must not do that: the value stays queued and recoverStale drains it.
   const enqueue=value=>{
-    state.revision++;
     try{receiver.enqueue(deliver,value);}catch{metrics.enqueueFailures++;}
   };
   const deliver=value=>{
@@ -236,51 +235,41 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
   return {stop,receiver,deliver,state,live:()=>live};
 }
 // A bounded freshness check for one JSON subscription, independent of the
-// shared watch and the wake command. It runs in the owner's spawned task, reads
-// with the hash this copy last received (a native hash hit returns no value and
-// parses nothing), and only acts when the file differs from what was delivered.
-// An answer is dropped when anything reached this subscription during the read
-// or a newer check started. A hub read outstanding for STUCK_READ_MS restarts
-// the hub's watch at once (dropping stuck reads and rereading every subscribed
-// file); a hub whose cached hash differs from disk with no read running on two
-// checks in a row is restarted too. Otherwise a repair hands the value to the
-// hub (accept), which retires any older read still in flight for the path.
+// shared watch and the wake command. In the owner's spawned task it asks the
+// hub for one read issued right now (readNow). That read follows the hub's one
+// ordering rule (file-feed.js), so it can neither be overtaken by an older hub
+// read nor overtake a newer one, and a hash hit parses nothing. Afterwards this
+// subscriber is given the hub's current snapshot if it does not have it yet.
+// A hub read outstanding for STUCK_READ_MS, or two checks in a row that found a
+// change the watch had not picked up, restart the hub's watch (dropping stuck
+// reads and rereading every subscribed file).
 const STUCK_READ_MS=20000;
 function verifier(owned,path,root){
-  let checking=0,token=0,hubBehind=0;
+  let checking=0,token=0,missed=0;
   return owner=>{
     const at=Date.now();
     if(!owned.live()||!typedFileReadsAvailable()||(checking&&at-checking<60000))return false;
     checking=at;
-    const mine=++token,revision=owned.state.revision,delivered=owned.state.hash;
-    // Hub reads started up to now may finish with data older than this read.
-    let started=Infinity;try{started=hubFor(root).peek?.(path)?.started??Infinity;}catch{/* checked again below */}
+    const mine=++token;
     const check=async()=>{
       try{
         metrics.verifyReads++;
-        const result=await readJson(path,{hash:delivered});
-        if(mine!==token||!owned.live()||result.status!=='ready')return;
         const hub=hubFor(root);
-        let restarted=false;
-        if(typeof hub.peek==='function'&&typeof hub.heal==='function'){
-          const seen=hub.peek(path);
-          // A read in flight for a moment is normal and counts neither way.
-          if(seen?.pending)restarted=seen.age>=STUCK_READ_MS;
-          else{hubBehind=seen&&seen.hash!==result.hash?hubBehind+1:0;restarted=hubBehind>=2;}
-          if(restarted){hubBehind=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
-          else hub.heal(owner);
-        }else{metrics.errors++;metrics.lastErrorKind='hub_without_heal';}
-        if(owned.state.revision!==revision){metrics.verifyDiscards=(metrics.verifyDiscards??0)+1;return;}
-        if(result.hash===delivered||!Object.prototype.hasOwnProperty.call(result,'value'))return;
-        metrics.verifyRepairs++;
-        // Replace any older queued value for this subscriber, then drain in this scope.
-        // Order against the hub: a hub read that started before this one is retired
-        // so its older answer cannot follow this delivery.
-        // A forced restart already started a newer read of its own, so it is left to finish.
-        if(!restarted&&typeof hub.accept==='function')hub.accept(path,{status:'ready',hash:result.hash,value:result.value},{started});
-        const snapshot=Object.freeze({status:'ready',hash:result.hash,value:immutable(result.value),changed:true});
-        owned.state.revision++;
-        try{owned.receiver.enqueue(owned.deliver,snapshot);}catch{metrics.enqueueFailures++;}
+        if(typeof hub.readNow!=='function'){metrics.errors++;metrics.lastErrorKind='hub_without_read_now';return;}
+        const seen=hub.peek(path);
+        if(seen?.pending&&seen.age>=STUCK_READ_MS){missed=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
+        else hub.heal(owner);
+        const outcome=await hub.readNow(path);
+        if(!owned.live())return;
+        if(outcome==='changed'&&!seen?.pending){
+          if(++missed>=2){missed=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
+        }else if(outcome==='unchanged')missed=0;
+        const current=hub.snapshot(path);
+        if(current&&(current.hash!==owned.state.hash||current.status!==owned.state.status)){
+          metrics.verifyRepairs++;
+          // Replaces any queued value for this subscriber with the hub's newest one.
+          try{owned.receiver.enqueue(owned.deliver,current);}catch{metrics.enqueueFailures++;}
+        }
         owned.receiver.flush();
       }catch(error){metrics.errors++;metrics.lastError=String(error?.stack||error).slice(0,300);}
       finally{if(mine===token)checking=0;}
