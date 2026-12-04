@@ -192,7 +192,9 @@ function hubFor(root=native.appHome()){
     start:(body,options,owner)=>owner.spawn(body,options),
     schedule:(ms,fn,owner)=>owner.timer.after(ms,fn,{owner:null}),
     onError:()=>{metrics.errors++;},
-  },{appHome:home,generation:'panel-files-v2'});
+  // v3: hubs gained heal/peek. A v2 hub left by an older copy is disposed and
+  // replaced rather than reused without them.
+  },{appHome:home,generation:'panel-files-v3'});
 }
 
 export const readJsonSnapshot=readJson;
@@ -200,10 +202,11 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
   const receiver=fileDelivery(cx);let live=true;
   const paths=new Map();let invalidated=false;
   const prefixKey=prefix===null?null:filePathKey(prefix);
-  const state={hash:null,status:null};
+  const state={hash:null,status:null,revision:0};
   // The hub drops a subscriber whose callback throws. A failed wake schedule
   // must not do that: the value stays queued and recoverStale drains it.
   const enqueue=value=>{
+    state.revision++;
     try{receiver.enqueue(deliver,value);}catch{metrics.enqueueFailures++;}
   };
   const deliver=value=>{
@@ -236,35 +239,47 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
 // shared watch and the wake command. It runs in the owner's spawned task, reads
 // with the hash this copy last received (a native hash hit returns no value and
 // parses nothing), and only acts when the file differs from what was delivered.
-// Two consecutive checks where the shared hub also lags restart its watch here.
+// An answer is dropped when anything reached this subscription during the read
+// or a newer check started. The hub counts as behind when its cached hash
+// differs from disk with no read running, or while one read stays outstanding;
+// two such checks in a row restart its watch, which also drops stuck reads and
+// rereads every subscribed file.
 function verifier(owned,path,root){
-  let checking=0,hubBehind=0;
+  let checking=0,token=0,hubBehind=0,lastRead=null;
   return owner=>{
     const at=Date.now();
     if(!owned.live()||!typedFileReadsAvailable()||(checking&&at-checking<60000))return false;
     checking=at;
-    const hub=hubFor(root);
+    const mine=++token,revision=owned.state.revision,delivered=owned.state.hash;
     const check=async()=>{
       try{
         metrics.verifyReads++;
-        const delivered=owned.state.hash;
         const result=await readJson(path,{hash:delivered});
-        if(!owned.live()||result.status!=='ready')return;
-        // The shared hub lags when its cached hash differs from disk while no read is running.
-        const seen=hub.peek(path);
-        hubBehind=seen&&!seen.pending&&seen.hash!==result.hash?hubBehind+1:0;
-        if(hubBehind>=2){hubBehind=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
-        else hub.heal(owner);
+        if(mine!==token||!owned.live()||result.status!=='ready')return;
+        const hub=hubFor(root);
+        if(typeof hub.peek==='function'&&typeof hub.heal==='function'){
+          const seen=hub.peek(path);
+          if(seen?.pending){
+            // The same read still outstanding a check later is stuck; a new one restarts the count.
+            hubBehind=seen.read===lastRead?hubBehind+1:1;lastRead=seen.read;
+          }else{
+            lastRead=null;hubBehind=seen&&seen.hash!==result.hash?hubBehind+1:0;
+          }
+          if(hubBehind>=2){hubBehind=0;lastRead=null;metrics.watchRestarts++;hub.heal(owner,{force:true});}
+          else hub.heal(owner);
+        }else{metrics.errors++;metrics.lastErrorKind='hub_without_heal';}
+        if(owned.state.revision!==revision){metrics.verifyDiscards=(metrics.verifyDiscards??0)+1;return;}
         if(result.hash===delivered||!Object.prototype.hasOwnProperty.call(result,'value'))return;
         metrics.verifyRepairs++;
         // Replace any older queued value for this subscriber, then drain in this scope.
         const snapshot=Object.freeze({status:'ready',hash:result.hash,value:immutable(result.value),changed:true});
+        owned.state.revision++;
         try{owned.receiver.enqueue(owned.deliver,snapshot);}catch{metrics.enqueueFailures++;}
         owned.receiver.flush();
-      }catch{metrics.errors++;}
-      finally{if(checking===at)checking=0;}
+      }catch(error){metrics.errors++;metrics.lastError=String(error?.stack||error).slice(0,300);}
+      finally{if(mine===token)checking=0;}
     };
-    try{if(typeof owner?.spawn==='function')owner.spawn(check);else check();}catch{checking=0;return false;}
+    try{if(typeof owner?.spawn==='function')owner.spawn(check);else check();}catch{if(mine===token)checking=0;return false;}
     return true;
   };
 }

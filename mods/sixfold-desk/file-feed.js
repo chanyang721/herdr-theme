@@ -77,6 +77,7 @@ export function createFileHub(adapter){
     if(disposed||!entries.has(entry.key))return;
     if(entry.reading){if(again)entry.dirty=true;return entry.reading;}
     const epoch=entry.epoch;
+    entry.readSerial=(entry.readSerial??0)+1;
     entry.reading=(async()=>{
       do{
         entry.dirty=false;
@@ -207,7 +208,8 @@ export function createFileHub(adapter){
     },
     peek(path){
       const entry=entries.get(keyOf(path));
-      return entry?Object.freeze({hash:entry.hash,pending:Boolean(entry.reading)}):null;
+      // `read` names the outstanding read, so a caller can tell one stuck read from a new one.
+      return entry?Object.freeze({hash:entry.hash,pending:Boolean(entry.reading),read:entry.reading?entry.readSerial:null}):null;
     },
     rebind(next){
       if(disposed)throw new Error('File hub is disposed');
