@@ -10,7 +10,7 @@ const hasShell=!!shell;
 const shas='0'.repeat(40);
 function cleanEnv(extra={}){const env={...process.env};for(const k of Object.keys(env))if(k.startsWith('PREPUSH_')||['GIT_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_PREFIX','GIT_COMMON_DIR','GIT_OBJECT_DIRECTORY'].includes(k))delete env[k];if(shell?.includes('/')){const k=Object.keys(env).find(k=>k.toLowerCase()==='path')||'PATH';env[k]=dirname(shell)+delimiter+(env[k]||'');}return {...env,...extra};}
 function git(cwd,args){const r=spawnSync('git',args,{cwd,env:cleanEnv(),encoding:'utf8'});assert.equal(r.status,0,r.stdout+r.stderr);return r.stdout.trim();}
-function sandbox(t){mkdirSync(join(root,'artifacts'),{recursive:true});const base=mkdtempSync(join(root,'artifacts','hook-native-'));t.after(()=>{const rel=relative(join(root,'artifacts'),base);assert(!rel.startsWith('..')&&!rel.startsWith('/')&&rel.length>0);rmSync(base,{recursive:true,force:true});});return base;}
+function sandbox(t){mkdirSync(join(root,'artifacts'),{recursive:true});const base=mkdtempSync(join(root,'artifacts','hook native-'));t.after(()=>{const rel=relative(join(root,'artifacts'),base);assert(!rel.startsWith('..')&&!rel.startsWith('/')&&rel.length>0);rmSync(base,{recursive:true,force:true});});return base;}
 function init(repo,hook){mkdirSync(join(repo,'scripts'),{recursive:true});writeFileSync(join(repo,'scripts/pre-push'),hook);git(repo,['init','-q']);git(repo,['add','-A']);git(repo,['-c','core.hooksPath=.no-hooks','-c','user.name=t','-c','user.email=t@example.invalid','commit','-qm','fixture']);return git(repo,['rev-parse','HEAD']);}
 // The fakes log to one absolute file, so a run checked in a throwaway worktree still records its calls.
 // Fake cargo reports its executables the way cargo's JSON does: the right one, a test-mode build of the
@@ -49,6 +49,9 @@ case "$HOOK_FAKE_MODE" in
   *) echo "ℹ pass 153" ;;
 esac
 `;
+// Keep retained failure logs inside the fixture so its cleanup removes them too.
+// The sandbox path includes a space so full log paths cannot be truncated at whitespace.
+// Check shell-created paths with that shell: Git Bash /tmp is not Node's Windows root.
 // opt.subs: more marked lines to replace; opt.nonHead: push the first of two commits (throwaway worktree);
 // opt.before(repo): set up state; opt.wrap: shell command run instead of the hook (it calls the hook itself).
 function run(t,mode,extra={},opt={}){const base=sandbox(t),repo=join(base,'repo');mkdirSync(join(repo,'fakes'),{recursive:true});
@@ -69,7 +72,7 @@ const sha=init(repo,hook);
 if(opt.nonHead){writeFileSync(join(repo,'later.txt'),'later\n');git(repo,['add','-A']);git(repo,['-c','core.hooksPath=.no-hooks','-c','user.name=t','-c','user.email=t@example.invalid','commit','-qm','later']);}
 opt.before?.(repo);
 const log=join(repo,'calls.log').replace(/\\/g,'/');
-const result=spawnSync(shell,opt.wrap?['-c',opt.wrap]:['scripts/pre-push'],{cwd:repo,env:cleanEnv({HOOK_FAKE_MODE:mode,HOOK_LOG:log,...extra}),encoding:'utf8',input:`refs/heads/main ${sha} refs/heads/main ${shas}\n`});return {result,repo,calls:existsSync(log)?readFileSync(log,'utf8').split(/\r?\n/):[]};}
+const result=spawnSync(shell,opt.wrap?['-c',opt.wrap]:['scripts/pre-push'],{cwd:repo,env:cleanEnv({HOOK_FAKE_MODE:mode,HOOK_LOG:log,TMPDIR:base.replace(/\\/g,'/'),...extra}),encoding:'utf8',input:`refs/heads/main ${sha} refs/heads/main ${shas}\n`});return {result,repo,calls:existsSync(log)?readFileSync(log,'utf8').split(/\r?\n/):[]};}
 const capSub=kib=>['TARGET_CAP_KIB=8388608  # @tool-target-cap',`TARGET_CAP_KIB=${kib}  #`];
 const waitSub=s=>['LOCK_WAIT_S=3600  # @tool-lock-wait',`LOCK_WAIT_S=${s}  #`];
 test('native hook stops before checks when path conversion fails',{skip:!hasShell},t=>{const{result,calls}=run(t,'cygpath_fail');assert.notEqual(result.status,0);assert.match(result.stderr,/cannot convert/);assert(calls.some(c=>c.startsWith('cygpath ')));assert(!calls.some(c=>/^(npm|cargo) /.test(c)));});
@@ -91,4 +94,4 @@ test('PREPUSH overrides cannot bypass an actual push',{skip:!hasShell},t=>{const
 test('native hook takes the count from the final summary line only',{skip:!hasShell},t=>{const{result}=run(t,'nested');assert.equal(result.status,0,result.stderr);assert(!/integer expression/.test(result.stderr),result.stderr);});
 test('native hook rejects a run whose test count cannot be read',{skip:!hasShell},t=>{const{result}=run(t,'no_count');assert.notEqual(result.status,0);assert.match(result.stderr,/no JavaScript test count found/);assert(!/integer expression/.test(result.stderr),result.stderr);});
 test('native hook rejects a TAP run with too few tests',{skip:!hasShell},t=>{const{result}=run(t,'tap_low');assert.notEqual(result.status,0);assert.match(result.stderr,/12 tests passed, at least 100 expected/);});
-test('native hook reports failing JavaScript tests and keeps their log',{skip:!hasShell},t=>{const{result}=run(t,'failing');assert.notEqual(result.status,0);assert.match(result.stderr,/not ok 7 - broken/);const log=result.stderr.match(/full log: (\S+)/)?.[1];assert(log&&existsSync(log),result.stderr);rmSync(log,{force:true});});
+test('native hook reports failing JavaScript tests and keeps their log',{skip:!hasShell},t=>{const{result}=run(t,'failing');assert.notEqual(result.status,0);assert.match(result.stderr,/not ok 7 - broken/);const log=result.stderr.match(/full log: ([^\r\n]+)/)?.[1]?.trim();assert(log,result.stderr);const kept=spawnSync(shell,['-c','test -f "$1"','hook-log',log],{env:cleanEnv(),encoding:'utf8'});assert.equal(kept.status,0,result.stderr+kept.stderr);});
