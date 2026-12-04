@@ -240,12 +240,14 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
 // with the hash this copy last received (a native hash hit returns no value and
 // parses nothing), and only acts when the file differs from what was delivered.
 // An answer is dropped when anything reached this subscription during the read
-// or a newer check started. The hub counts as behind when its cached hash
-// differs from disk with no read running, or while one read stays outstanding;
-// two such checks in a row restart its watch, which also drops stuck reads and
-// rereads every subscribed file.
+// or a newer check started. A hub read outstanding for STUCK_READ_MS restarts
+// the hub's watch at once (dropping stuck reads and rereading every subscribed
+// file); a hub whose cached hash differs from disk with no read running on two
+// checks in a row is restarted too. Otherwise a repair hands the value to the
+// hub (accept), which retires any older read still in flight for the path.
+const STUCK_READ_MS=20000;
 function verifier(owned,path,root){
-  let checking=0,token=0,hubBehind=0,lastRead=null;
+  let checking=0,token=0,hubBehind=0;
   return owner=>{
     const at=Date.now();
     if(!owned.live()||!typedFileReadsAvailable()||(checking&&at-checking<60000))return false;
@@ -257,21 +259,23 @@ function verifier(owned,path,root){
         const result=await readJson(path,{hash:delivered});
         if(mine!==token||!owned.live()||result.status!=='ready')return;
         const hub=hubFor(root);
+        let restarted=false;
         if(typeof hub.peek==='function'&&typeof hub.heal==='function'){
           const seen=hub.peek(path);
-          if(seen?.pending){
-            // The same read still outstanding a check later is stuck; a new one restarts the count.
-            hubBehind=seen.read===lastRead?hubBehind+1:1;lastRead=seen.read;
-          }else{
-            lastRead=null;hubBehind=seen&&seen.hash!==result.hash?hubBehind+1:0;
-          }
-          if(hubBehind>=2){hubBehind=0;lastRead=null;metrics.watchRestarts++;hub.heal(owner,{force:true});}
+          // A read in flight for a moment is normal and counts neither way.
+          if(seen?.pending)restarted=seen.age>=STUCK_READ_MS;
+          else{hubBehind=seen&&seen.hash!==result.hash?hubBehind+1:0;restarted=hubBehind>=2;}
+          if(restarted){hubBehind=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
           else hub.heal(owner);
         }else{metrics.errors++;metrics.lastErrorKind='hub_without_heal';}
         if(owned.state.revision!==revision){metrics.verifyDiscards=(metrics.verifyDiscards??0)+1;return;}
         if(result.hash===delivered||!Object.prototype.hasOwnProperty.call(result,'value'))return;
         metrics.verifyRepairs++;
         // Replace any older queued value for this subscriber, then drain in this scope.
+        // Order against the hub: a hub read that started before this one is retired
+        // so its older answer cannot follow this delivery.
+        // A forced restart already started a newer read of its own, so it is left to finish.
+        if(!restarted&&typeof hub.accept==='function')hub.accept(path,{status:'ready',hash:result.hash,value:result.value});
         const snapshot=Object.freeze({status:'ready',hash:result.hash,value:immutable(result.value),changed:true});
         owned.state.revision++;
         try{owned.receiver.enqueue(owned.deliver,snapshot);}catch{metrics.enqueueFailures++;}

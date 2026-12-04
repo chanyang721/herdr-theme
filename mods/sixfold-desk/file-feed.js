@@ -77,7 +77,7 @@ export function createFileHub(adapter){
     if(disposed||!entries.has(entry.key))return;
     if(entry.reading){if(again)entry.dirty=true;return entry.reading;}
     const epoch=entry.epoch;
-    entry.readSerial=(entry.readSerial??0)+1;
+    entry.readSerial=(entry.readSerial??0)+1;entry.readSince=now();
     entry.reading=(async()=>{
       do{
         entry.dirty=false;
@@ -206,10 +206,23 @@ export function createFileHub(adapter){
       if(!taskDone(watchTask))return false;
       metrics.heals++;ensureWatch(cx);return true;
     },
+    // A newer value the caller read itself. Any read already in flight for that
+    // path started earlier and could only bring older data, so it is dropped;
+    // a change that arrived during it is read again afterwards.
+    accept(path,result){
+      const entry=entries.get(keyOf(path));
+      if(disposed||!entry||result?.status!=='ready'||typeof result.hash!=='string'||!own(result,'value'))return false;
+      const again=Boolean(entry.reading)&&entry.dirty;
+      entry.epoch++;entry.reading=null;entry.dirty=false;
+      publish(entry,result);
+      if(again)read(entry);
+      return true;
+    },
     peek(path){
       const entry=entries.get(keyOf(path));
-      // `read` names the outstanding read, so a caller can tell one stuck read from a new one.
-      return entry?Object.freeze({hash:entry.hash,pending:Boolean(entry.reading),read:entry.reading?entry.readSerial:null}):null;
+      // `read` names the outstanding read and `age` says how long it has run (ms).
+      return entry?Object.freeze({hash:entry.hash,pending:Boolean(entry.reading),read:entry.reading?entry.readSerial:null,
+        age:entry.reading?Math.max(0,now()-(entry.readSince??now())):0}):null;
     },
     rebind(next){
       if(disposed)throw new Error('File hub is disposed');
