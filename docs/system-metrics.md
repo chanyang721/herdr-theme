@@ -9,10 +9,19 @@ most CPU or resident memory. Process CPU uses one core as 100%, so a process
 using multiple cores can exceed 100%. Resident memory is a per-process measure;
 adding process rows does not reproduce the machine's total memory usage.
 
-A session label is shown only when the current Herdr process identity and the
-process ancestry can be verified. Unavailable identity, permissions, or samples
-are reported as unavailable rather than guessed. Process arguments are not
-displayed. The panel has no process termination controls.
+Process rankings cover only processes whose counters can be read. The panel
+reports how many PIDs were listed, read, or could not be read in the final
+snapshot. An unread PID can mean missing permission or a process that exited;
+it is not automatically classified as a permission denial. An unavailable
+enumeration is not reported as an empty, complete system list.
+
+A session label is shown only when the current local core, its registered
+terminal holder, and the terminal process identity and ancestry can be verified.
+Older kept terminals without a matching process birth timestamp remain
+unverified. Partial session coverage is shown explicitly. Unavailable identity,
+permissions, or samples are reported as unavailable rather than guessed.
+Process arguments are not displayed. The panel has no process termination
+controls.
 
 The normal strip keeps its existing refresh cadence. Detailed sampling runs
 only while details are open, and a hidden Herdr window skips collection. The

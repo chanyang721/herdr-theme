@@ -80,12 +80,38 @@ fn process(pid: i32) -> Option<Process> {
         name: label,
     })
 }
-fn processes() -> Result<BTreeMap<u32, Process>> {
+#[derive(Default)]
+struct Snapshot {
+    processes: BTreeMap<u32, Process>,
+    listed: usize,
+    available: bool,
+}
+impl Snapshot {
+    fn coverage(&self, snapshot: &str) -> Value {
+        let read = self.processes.len();
+        json!({"listed":self.listed,"read":read,"unread":self.listed.saturating_sub(read),
+            "complete":self.available && read == self.listed,"available":self.available,
+            "scope":"readable_processes","snapshot":snapshot})
+    }
+}
+fn snapshot_with(pids: &[i32], mut read: impl FnMut(i32) -> Option<Process>) -> Snapshot {
+    let unique: BTreeSet<i32> = pids.iter().copied().collect();
+    let processes = unique
+        .iter()
+        .filter_map(|pid| read(*pid))
+        .map(|p| (p.pid, p))
+        .collect();
+    Snapshot {
+        processes,
+        listed: unique.len(),
+        available: true,
+    }
+}
+fn processes() -> Result<Snapshot> {
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     if count <= 0 {
         return Err("Process list unavailable".into());
     }
-    // Leave room for processes born during enumeration without unbounded allocation.
     let capacity = (count as usize + 256).min(65_536);
     let mut pids = vec![0i32; capacity];
     let got = unsafe {
@@ -100,12 +126,7 @@ fn processes() -> Result<BTreeMap<u32, Process>> {
     if got as usize >= capacity {
         return Err("Process list exceeded sampling limit".into());
     }
-    Ok(pids
-        .into_iter()
-        .take(got as usize)
-        .filter_map(process)
-        .map(|p| (p.pid, p))
-        .collect())
+    Ok(snapshot_with(&pids[..got as usize], process))
 }
 
 pub(super) fn core_ticks(host: libc::mach_port_t) -> Result<Vec<[u64; 4]>> {
@@ -195,47 +216,151 @@ fn swap() -> Result<Value> {
     Ok(json!({"used":usage.xsu_used,"total":usage.xsu_total}))
 }
 
-fn roots(
+struct SessionRoots {
+    roots: BTreeMap<u32, String>,
+    listed: usize,
+    verified: usize,
+}
+impl SessionRoots {
+    fn status(&self) -> &str {
+        if self.listed == self.verified {
+            "verified_pid_ancestry"
+        } else {
+            "partial_pid_ancestry"
+        }
+    }
+    fn coverage(&self) -> Value {
+        json!({"listed":self.listed,"verified":self.verified,"unverified":self.listed-self.verified})
+    }
+}
+fn stable<'a>(
+    pid: u32,
+    before: &BTreeMap<u32, Process>,
+    after: &'a BTreeMap<u32, Process>,
+    fresh: &BTreeMap<u32, Process>,
+) -> Option<&'a Process> {
+    let (a, b, c) = (before.get(&pid)?, after.get(&pid)?, fresh.get(&pid)?);
+    (same_process(a, b) && same_process(b, c) && a.ppid == b.ppid && b.ppid == c.ppid).then_some(b)
+}
+fn reaches(
+    pid: u32,
+    targets: &BTreeSet<u32>,
+    before: &BTreeMap<u32, Process>,
+    after: &BTreeMap<u32, Process>,
+    fresh: &BTreeMap<u32, Process>,
+) -> bool {
+    let mut cursor = pid;
+    let mut visited = BTreeSet::new();
+    while cursor > 1 && visited.len() < 128 && visited.insert(cursor) {
+        let Some(p) = stable(cursor, before, after, fresh) else {
+            return false;
+        };
+        if targets.contains(&cursor) {
+            return true;
+        }
+        cursor = p.ppid;
+    }
+    false
+}
+fn terminal_start_matches(terminal: &Value, process: &Process) -> bool {
+    let Some(created) = terminal["created_ms"].as_u64() else {
+        return false;
+    };
+    // A kept terminal may expose a fresh program_started_ms. If the endpoint does
+    // not expose it, old records cannot anchor the identity of a replacement PID.
+    let expected = terminal["program_started_ms"].as_u64().unwrap_or(created);
+    if expected < created {
+        return false;
+    }
+    let Some(started) = process
+        .started
+        .0
+        .checked_mul(1000)
+        .and_then(|s| s.checked_add(process.started.1 / 1000))
+    else {
+        return false;
+    };
+    started >= expected.saturating_sub(100) && started <= expected.saturating_add(5000)
+}
+fn verified_roots(
+    hello: &Value,
+    status: &Value,
     value: &Value,
     before: &BTreeMap<u32, Process>,
     after: &BTreeMap<u32, Process>,
-) -> BTreeMap<u32, String> {
-    let mut found = BTreeMap::<u32, String>::new();
-    let mut owners = BTreeMap::<u32, String>::new();
-    let mut ambiguous = BTreeSet::new();
-    for terminal in value["terminals"].as_array().into_iter().flatten() {
+    fresh: &BTreeMap<u32, Process>,
+) -> Result<SessionRoots> {
+    let core = hello["core"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("Herdr core identity unavailable")?;
+    if status["core"]["id"].as_str() != Some(core) {
+        return Err("Herdr core identity mismatch".into());
+    }
+    let server = status["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .ok_or("Herdr server PID unavailable")?;
+    if stable(server, before, after, fresh).is_none() {
+        return Err("Herdr server process identity unavailable".into());
+    }
+    // Holders survive core upgrades, so both current and draining holders registered
+    // by this same core are valid roots; ancestry to just the new server is not.
+    let holders: BTreeSet<u32> = status["holders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|holder| {
+            holder["instance"].as_str().filter(|s| !s.is_empty())?;
+            let pid = holder["pid"].as_u64().and_then(|p| u32::try_from(p).ok())?;
+            stable(pid, before, after, fresh).map(|_| pid)
+        })
+        .collect();
+    if holders.is_empty() {
+        return Err("Herdr holder process identity unavailable".into());
+    }
+    let terminals = value["terminals"]
+        .as_array()
+        .ok_or("Herdr session list unavailable")?;
+    let mut found = BTreeMap::new();
+    let mut counts = BTreeMap::<u32, usize>::new();
+    let mut listed = 0;
+    let mut verified = 0;
+    for terminal in terminals {
         let Some(address) = terminal["address"].as_str() else {
             continue;
         };
         if address.contains('/') || terminal["state"] != "live" {
             continue;
         }
-        let label = session_label(terminal, address);
-        for pid in [&terminal["pid"], &terminal["foreground"]["pid"]] {
-            let Some(pid) = pid.as_u64().and_then(|p| u32::try_from(p).ok()) else {
-                continue;
-            };
-            let (Some(a), Some(b), Some(live)) =
-                (before.get(&pid), after.get(&pid), process(pid as i32))
-            else {
-                continue;
-            };
-            if !same_process(a, b) || !same_process(b, &live) {
-                continue;
-            }
-            found.insert(pid, label.clone());
-            if let Some(other) = owners.insert(pid, address.to_owned()) {
-                if other != address {
-                    ambiguous.insert(pid);
-                }
-            }
+        listed += 1;
+        let Some(pid) = terminal["pid"].as_u64().and_then(|p| u32::try_from(p).ok()) else {
+            continue;
+        };
+        let Some(root) = stable(pid, before, after, fresh) else {
+            continue;
+        };
+        if !terminal_start_matches(terminal, root) || !reaches(pid, &holders, before, after, fresh)
+        {
+            continue;
+        }
+        *counts.entry(pid).or_default() += 1;
+        found.insert(pid, session_label(terminal, address));
+        verified += 1;
+    }
+    for (pid, count) in counts {
+        if count > 1 {
+            found.remove(&pid);
+            verified -= count;
         }
     }
-    for pid in ambiguous {
-        found.remove(&pid);
-    }
-    found
+    Ok(SessionRoots {
+        roots: found,
+        listed,
+        verified,
+    })
 }
+
 fn session_label(terminal: &Value, address: &str) -> String {
     let app = terminal["status"]["app"].as_str().unwrap_or("");
     let app = match app {
@@ -281,28 +406,42 @@ fn session(
 fn session_roots(
     before: &BTreeMap<u32, Process>,
     after: &BTreeMap<u32, Process>,
-) -> Result<BTreeMap<u32, String>> {
+) -> Result<SessionRoots> {
     let hc = which("herdr-core")
         .or_else(|| which("hc"))
         .ok_or("Herdr core executable unavailable")?;
     let mut cmd = command(&hc);
     cmd.arg("connect");
-    let request =
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"terminal.list\",\"params\":{}}\n".to_vec();
+    // One connection gives all replies the same endpoint. No second CLI lookup
+    // can silently switch cores or extend the two-second command deadline.
+    let request = [(1, "hello"), (2, "server.status"), (3, "terminal.list")]
+        .into_iter()
+        .map(|(id, method)| {
+            format!(
+                "{}\n",
+                json!({"jsonrpc":"2.0","id":id,"method":method,"params":{}})
+            )
+        })
+        .collect::<String>()
+        .into_bytes();
     let (code, output, _) = capture_cmd_input(cmd, 2., request)?;
     if code != 0 || output.len() > 8 * 1024 * 1024 {
         return Err("Herdr session lookup unavailable".into());
     }
-    let reply: Value = output
+    let replies: BTreeMap<u64, Value> = output
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|line| line["id"] == 1)
-        .ok_or("Herdr session reply unavailable")?;
-    if !reply["result"]["terminals"].is_array() {
-        return Err("Herdr session list unavailable".into());
-    }
-    Ok(roots(&reply["result"], before, after))
+        .filter_map(|line| Some((line["id"].as_u64()?, line["result"].clone())))
+        .collect();
+    let (Some(hello), Some(status), Some(terminals)) =
+        (replies.get(&1), replies.get(&2), replies.get(&3))
+    else {
+        return Err("Herdr identity replies unavailable".into());
+    };
+    let fresh = processes()?;
+    verified_roots(hello, status, terminals, before, after, &fresh.processes)
 }
+
 fn top_processes(
     before: &BTreeMap<u32, Process>,
     after: &BTreeMap<u32, Process>,
@@ -376,15 +515,21 @@ pub(super) fn sample(state: &Path) -> Result<Value> {
         errors.push("Per-core CPU delta unavailable".into());
     }
     let swap = swap().map_err(|e| errors.push(e.to_string())).ok();
-    let (roots, status) = match session_roots(&before, &after) {
-        Ok(roots) => (roots, "verified_pid_ancestry"),
+    let (roots, status, session_coverage) = match session_roots(&before.processes, &after.processes)
+    {
+        Ok(result) => {
+            let status = result.status().to_owned();
+            let coverage = result.coverage();
+            (result.roots, status, coverage)
+        }
         Err(_) => {
             errors.push("Herdr session mapping unavailable".into());
-            (BTreeMap::new(), "unavailable")
+            (BTreeMap::new(), "unavailable".to_owned(), Value::Null)
         }
     };
     reading["details"] = json!({"available":true,"cores":cores,"swap":swap,
-        "processes":top_processes(&before,&after,&roots),
+        "processes":top_processes(&before.processes,&after.processes,&roots),
+        "processCoverage":after.coverage("after"),"processCoverageBefore":before.coverage("before"),"sessionCoverage":session_coverage,
         "cpuDefinition":"process: 100% = one logical core; system and cores: 0–100%; memory: resident bytes",
         "sessionStatus":status,"sampleMs":round1(elapsed as f64 / 1_000_000.),"errors":errors});
     Ok(reading)
@@ -456,6 +601,89 @@ mod tests {
         assert_eq!(session(3, &table, &table, &roots), None);
     }
     #[test]
+    fn process_coverage_counts_unread_without_guessing_why() {
+        let snapshot = snapshot_with(&[0, 2, 3, 4, 4], |pid| {
+            [2, 4].contains(&pid).then(|| p(pid as u32, 1, 1, 0, 0))
+        });
+        let coverage = snapshot.coverage("after");
+        assert_eq!(coverage["listed"], 4);
+        assert_eq!(coverage["read"], 2);
+        assert_eq!(coverage["unread"], 2);
+        assert_eq!(coverage["complete"], false);
+        assert_eq!(coverage["scope"], "readable_processes");
+        assert_eq!(coverage["snapshot"], "after");
+        assert!(coverage.get("denied").is_none());
+        assert_eq!(Snapshot::default().coverage("before")["complete"], false);
+        let complete = snapshot_with(&[2], |pid| Some(p(pid as u32, 1, 1, 0, 0)));
+        assert_eq!(complete.coverage("after")["complete"], true);
+    }
+    fn identity_fixture() -> (Value, Value, Value, BTreeMap<u32, Process>) {
+        let hello = json!({"core":{"id":"core-a"}});
+        // Draining holders are deliberately not descendants of the new server.
+        let status = json!({"core":{"id":"core-a"},"pid":2,
+            "holders":[{"pid":3,"instance":"old-build","current":false}]});
+        let terminals = json!({"terminals":[{"address":"t1","state":"live","pid":4,
+            "created_ms":3000,"status":{"app":"codex"}}]});
+        let table = BTreeMap::from([
+            (2, p(2, 1, 1, 0, 0)),
+            (3, p(3, 1, 2, 0, 0)),
+            (4, p(4, 3, 3, 0, 0)),
+            (5, p(5, 4, 4, 0, 0)),
+        ]);
+        (hello, status, terminals, table)
+    }
+    #[test]
+    fn registered_draining_holders_anchor_their_terminals_to_the_same_core() {
+        let (hello, status, terminals, table) = identity_fixture();
+        let result = verified_roots(&hello, &status, &terminals, &table, &table, &table).unwrap();
+        assert_eq!(result.verified, 1);
+        assert_eq!(result.status(), "verified_pid_ancestry");
+        assert_eq!(
+            session(5, &table, &table, &result.roots),
+            Some("Codex · t1".into())
+        );
+        let mismatch = json!({"core":{"id":"core-b"}});
+        assert!(verified_roots(&mismatch, &status, &terminals, &table, &table, &table).is_err());
+        let mut unrelated = table.clone();
+        unrelated.get_mut(&4).unwrap().ppid = 1;
+        let rejected = verified_roots(
+            &hello, &status, &terminals, &unrelated, &unrelated, &unrelated,
+        )
+        .unwrap();
+        assert!(rejected.roots.is_empty());
+        assert_eq!(rejected.status(), "partial_pid_ancestry");
+    }
+    #[test]
+    fn reused_server_holder_and_terminal_pids_cannot_claim_a_session() {
+        let (hello, status, terminals, table) = identity_fixture();
+        for pid in [2, 3] {
+            let mut fresh = table.clone();
+            fresh.get_mut(&pid).unwrap().started = (99, 0);
+            assert!(verified_roots(&hello, &status, &terminals, &table, &table, &fresh).is_err());
+        }
+        let mut reused = table.clone();
+        reused.get_mut(&4).unwrap().started = (99, 0);
+        // Even stability in every sample does not validate an old registry PID:
+        // its process birth must also match this terminal's creation/start time.
+        let rejected =
+            verified_roots(&hello, &status, &terminals, &reused, &reused, &reused).unwrap();
+        assert!(rejected.roots.is_empty());
+        assert_eq!(
+            rejected.coverage(),
+            json!({"listed":1,"verified":0,"unverified":1})
+        );
+        let mut restored = terminals.clone();
+        restored["terminals"][0]["program_started_ms"] = 99000.into();
+        assert_eq!(
+            verified_roots(&hello, &status, &restored, &reused, &reused, &reused)
+                .unwrap()
+                .verified,
+            1
+        );
+        let no_holder = json!({"core":{"id":"core-a"},"pid":2,"holders":[]});
+        assert!(verified_roots(&hello, &no_holder, &terminals, &table, &table, &table).is_err());
+    }
+    #[test]
     fn labels_never_include_arguments_or_control_characters() {
         assert_eq!(
             name(
@@ -488,6 +716,13 @@ mod tests {
             .is_some_and(|cores| !cores.is_empty()));
         assert!(value["details"]["processes"].as_array().unwrap().len() <= 20);
         assert!(value["details"]["swap"]["used"].as_u64().is_some());
+        let coverage = &value["details"]["processCoverage"];
+        assert_eq!(
+            coverage["listed"].as_u64().unwrap(),
+            coverage["read"].as_u64().unwrap() + coverage["unread"].as_u64().unwrap()
+        );
+        assert_eq!(coverage["scope"], "readable_processes");
+        assert_eq!(coverage["snapshot"], "after");
         assert!(value["details"]["processes"]
             .as_array()
             .unwrap()
