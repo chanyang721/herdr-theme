@@ -40,7 +40,14 @@ const fakeNpm=String.raw`echo "npm $*" >> "$HOOK_LOG"
 echo "bin $HERDR_THEME_BIN" >> "$HOOK_LOG"
 lock=$(dirname "$CARGO_TARGET_DIR")/prepush-lock
 [ -f "$lock/pid" ] && echo "npm held $(cat "$lock/pid")" >> "$HOOK_LOG"
-if [ "$HOOK_FAKE_MODE" = zero_tests ]; then echo "ℹ pass 0"; else echo "ℹ pass 153"; fi
+case "$HOOK_FAKE_MODE" in
+  zero_tests) echo "ℹ pass 0" ;;
+  no_count) echo "ok 1 - something" ;;
+  failing) echo "not ok 7 - broken"; echo "# pass 152"; echo "# fail 1"; exit 1 ;;
+  nested) echo "# Subtest: a"; echo "    # pass 3"; echo "summary # pass 9"; echo "# pass 2"; echo "# pass 153"; echo "# fail 0" ;;
+  tap_low) echo "# pass 12"; echo "# fail 0" ;;
+  *) echo "ℹ pass 153" ;;
+esac
 `;
 // opt.subs: more marked lines to replace; opt.nonHead: push the first of two commits (throwaway worktree);
 // opt.before(repo): set up state; opt.wrap: shell command run instead of the hook (it calls the hook itself).
@@ -81,3 +88,7 @@ test('native hook stops before JavaScript when cargo test built no executable',{
 test('native hook rejects a zero Rust run',{skip:!hasShell},t=>{const{result,calls}=run(t,'zero_rust');assert.notEqual(result.status,0);assert.match(result.stderr,/0 Rust tests passed/);assert(calls.some(c=>c.startsWith('cargo test')));});
 test('native hook needs no interpreter and drops caller Python settings',{skip:!hasShell},t=>{const{result,calls}=run(t,'ok',{PYTHONPATH:'/shadow/unittest'});assert.equal(result.status,0,result.stderr);assert(calls.includes('PYTHONPATH=unset'));assert(calls.some(c=>c.startsWith('cargo test')));assert(!calls.some(c=>c.startsWith('py ')));});
 test('PREPUSH overrides cannot bypass an actual push',{skip:!hasShell},t=>{const base=sandbox(t),repo=join(base,'repo'),bare=join(base,'remote.git');mkdirSync(repo);init(repo,readFileSync(join(root,'scripts/pre-push'),'utf8'));git(base,['init','--bare','-q',bare]);git(repo,['remote','add','origin',bare]);const hook=join(repo,'.git/hooks/pre-push');writeFileSync(hook,'#!/bin/sh\nexec sh scripts/pre-push "$@"\n');chmodSync(hook,0o755);const result=spawnSync('git',['push','origin','HEAD:refs/heads/main'],{cwd:repo,env:cleanEnv({PREPUSH_PY:'true',PREPUSH_CYGPATH:'true'}),encoding:'utf8'});assert.notEqual(result.status,0);assert.match(result.stderr,/PREPUSH_/);assert.equal(git(repo,['ls-remote',bare,'refs/heads/main']),'');});
+test('native hook takes the count from the final summary line only',{skip:!hasShell},t=>{const{result}=run(t,'nested');assert.equal(result.status,0,result.stderr);assert(!/integer expression/.test(result.stderr),result.stderr);});
+test('native hook rejects a run whose test count cannot be read',{skip:!hasShell},t=>{const{result}=run(t,'no_count');assert.notEqual(result.status,0);assert.match(result.stderr,/no JavaScript test count found/);assert(!/integer expression/.test(result.stderr),result.stderr);});
+test('native hook rejects a TAP run with too few tests',{skip:!hasShell},t=>{const{result}=run(t,'tap_low');assert.notEqual(result.status,0);assert.match(result.stderr,/12 tests passed, at least 100 expected/);});
+test('native hook reports failing JavaScript tests and keeps their log',{skip:!hasShell},t=>{const{result}=run(t,'failing');assert.notEqual(result.status,0);assert.match(result.stderr,/not ok 7 - broken/);const log=result.stderr.match(/full log: (\S+)/)?.[1];assert(log&&existsSync(log),result.stderr);rmSync(log,{force:true});});
