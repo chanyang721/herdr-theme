@@ -14,7 +14,7 @@ const keyOf=value=>{
   return /^[a-z]:(?:\/|$)/i.test(key)||key.startsWith('//')?key.toLowerCase():key;
 };
 export const filePathKey=keyOf;
-function immutable(value,seen=new Set()){
+export function immutable(value,seen=new Set()){
   if(!value||typeof value!=='object'||seen.has(value))return value;
   seen.add(value);
   for(const key of Object.keys(value))immutable(value[key],seen);
@@ -25,7 +25,7 @@ export function createFileHub(adapter){
   if(typeof adapter?.readJson!=='function'||typeof adapter?.watch!=='function')throw new TypeError('readJson and watch adapters are required');
   const root=adapter.root,rootKey=keyOf(root),entries=new Map(),changes=new Set();
   let disposed=false,watchTask=null,retryTask=null,watchToken=0,waitingToken=null,context=null;
-  const metrics={watchStarts:0,watchWaits:0,watchBatches:0,ignoredBatches:0,matchedFiles:0,nativeReads:0,readRequests:0,readCompletions:0,callbacks:0,fileCallbacks:0,changeCallbacks:0,rebinds:0,errors:0,lastBatchAt:null,lastPaths:[],lastError:null,lastErrorPhase:null};
+  const metrics={watchStarts:0,watchWaits:0,watchBatches:0,ignoredBatches:0,matchedFiles:0,nativeReads:0,readRequests:0,readCompletions:0,callbacks:0,fileCallbacks:0,changeCallbacks:0,rebinds:0,heals:0,errors:0,lastBatchAt:null,lastPaths:[],lastError:null,lastErrorPhase:null};
   const now=()=>typeof adapter.now==='function'?adapter.now():Date.now();
   const errors=(error,phase,path)=>{
     metrics.errors++;metrics.lastError=String(error?.message??error).slice(0,300);metrics.lastErrorPhase=phase;
@@ -190,6 +190,24 @@ export function createFileHub(adapter){
         root,fileSubscriptions:files.reduce((sum,file)=>sum+file.subscriptions,0),changeSubscriptions:changes.size,
         subscriptions:consumers().length,pending:files.filter(file=>file.pending).length,
         watchTaskPresent:Boolean(watchTask),watchTaskDone:taskDone(watchTask),watchWaiting:waitingToken===watchToken});
+    },
+    // The live copy's own timer calls this. A watch started by a retired copy
+    // is restarted under the caller once its task reports done; `force` also
+    // replaces a watch that still looks alive but missed a change the caller
+    // saw on disk. Unsubscribe handoff alone needs the retired copy's cleanup.
+    heal(cx,{force=false}={}){
+      if(disposed||!subscribed())return false;
+      if(force){
+        metrics.heals++;stop();retireReads();ensureWatch(cx);
+        for(const entry of entries.values())read(entry);
+        return true;
+      }
+      if(!taskDone(watchTask))return false;
+      metrics.heals++;ensureWatch(cx);return true;
+    },
+    peek(path){
+      const entry=entries.get(keyOf(path));
+      return entry?Object.freeze({hash:entry.hash,pending:Boolean(entry.reading)}):null;
     },
     rebind(next){
       if(disposed)throw new Error('File hub is disposed');

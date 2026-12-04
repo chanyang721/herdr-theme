@@ -41,6 +41,8 @@ import {subscribeLiveEvents} from './live-events.js';
 import {createRetainedCards} from './retained-cards.js';
 import {createPoll,changeGate} from './poll.js';
 
+const FEED_STALE_MS=5000;
+const FEED_VERIFY_MS=30000;
 const hasPanel=node=>node?.id==='panel'||(node?.children||[]).some(hasPanel);
 const native = () => `${appHome()}/scripts/sixfold/herdr-theme${(typeof window==='function' && window()?.platform==='windows') || /^(?:[A-Za-z]:[\\/]|\\\\)/.test(appHome())?'.exe':''}`;
 const helperPath = path => {
@@ -192,7 +194,20 @@ export default class SixfoldDesk extends View {
       }
       if(changed&&(!this.panelRetained||first))cx.notify();
     });
-    this.fileSubscriptions.push(subscribeJsonFile(cx,`${appHome()}/${TASK_FEED_FILE}`,snapshot=>receiveTaskFeed('task',snapshot)));
+    const taskFeed=subscribeJsonFile(cx,`${appHome()}/${TASK_FEED_FILE}`,snapshot=>receiveTaskFeed('task',snapshot));
+    this.fileSubscriptions.push(taskFeed);
+    // Self-repair without an app restart. While shown, this copy's own timer drains file deliveries
+    // whose wake command never arrived (FEED_STALE_MS) and, every FEED_VERIFY_MS, compares the task
+    // feed's hash on disk with the one it last received. That native read parses nothing when the
+    // hash matches; a mismatch delivers the file and restarts a shared watch left by a retired copy.
+    let feedVerifiedAt=0;
+    this.feedHealth=createPoll(cx,{every:FEED_STALE_MS,spawn:false,
+      visible:()=>this.sidebarVisible!==false&&window()?.visible!==false,
+      job:context=>{
+        fileReceiver.recoverStale?.(FEED_STALE_MS);
+        const at=Date.now();
+        if(at-feedVerifiedAt>=FEED_VERIFY_MS){feedVerifiedAt=at;taskFeed.verify?.(context);}
+      }});
     // shared.json (~740 KB) is rewritten on every setShared. Only the change matters here: the few
     // keys below are read from the host's own copy, never by reading and freezing the whole file.
     this.fileSubscriptions.push(subscribeFileChanges(cx,`${appHome()}/shared.json`,()=>{
