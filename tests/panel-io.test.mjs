@@ -548,3 +548,41 @@ test('a hub read in flight only briefly is retired by a repair instead of restar
     assert.equal(f.io.panelIoDiagnostics().watchRestarts,before,'the repair already retired that read');
   }finally{Date.now=realNow;stop();}
 });
+
+test('a hub read that started after a verify began is kept, so its newer value still arrives',async()=>{
+  const f=await fixture(),cx=f.context(),rows=[],peer=[],path=`${f.home}/task-feed.json`;
+  const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
+  const other=f.io.subscribeJsonFile(f.context(),path,snapshot=>peer.push(snapshot));
+  try{
+    await f.pump();
+    const held=[];
+    f.reader(()=>new Promise(resolve=>held.push(resolve)));
+    stop.verify(cx);await f.pump();assert.equal(held.length,1,'the verify read (v2) is in flight');
+    await f.batch(f.home,[path]);assert.equal(held.length,2,'then a change event starts a hub read (v3)');
+    f.reader(async(_path,options)=>options.hash==='v3'?{status:'ok',hash:'v3',changed:false,value:null}:{status:'ok',hash:'v3',changed:true,value:{n:3}});
+    held[0]({status:'ok',hash:'v2',changed:true,value:{n:2}});await f.pump();
+    assert.equal(rows.at(-1).value.n,2);
+    held[1]({status:'ok',hash:'v3',changed:true,value:{n:3}});await f.pump();
+    assert.deepEqual(rows.map(row=>row.value.n??1),[1,2,3],'the later hub read is not retired');
+    assert.deepEqual(peer.map(row=>row.value.n??1),[1,2,3]);
+  }finally{stop();other();}
+});
+
+test('a same-generation hub from an older copy without accept or read ages is replaced on hot reload',async()=>{
+  const {createFileHub}=await import(new URL('../mods/sixfold-desk/file-feed.js',import.meta.url).href);
+  const f=await fixture(),cx=f.context(),rows=[],path=`${f.home}/task-feed.json`;
+  // The shape the previous branch head registered: generation v3, heal and peek, but no apiVersion or accept.
+  const old=createFileHub({root:f.home,readJson:async()=>({status:'ready',hash:'stale',value:{n:0}}),watch:()=>new Promise(()=>{}),start:(body)=>{body();return {cancel(){},is_done(){return false;}};}});
+  delete old.apiVersion;delete old.accept;
+  const registry=globalThis.__sixfoldFileFeedHubsV1??=new Map();
+  registry.set(filePathKey(f.home),{generation:'panel-files-v3',hubs:new Map([[filePathKey(f.home),old]]),hub:old});
+  const stop=f.io.subscribeJsonFile(cx,path,snapshot=>rows.push(snapshot));
+  try{
+    await f.pump();
+    assert.equal(old.disposed,true,'the older hub is replaced');
+    assert.deepEqual(f.watchCalls,[f.home]);
+    assert.equal(rows.at(-1).hash,`hash:${path}`);
+    const fresh=registry.get(filePathKey(f.home)).hubs.get(filePathKey(f.home));
+    assert.notEqual(fresh,old);assert.equal(typeof fresh.accept,'function');assert(fresh.apiVersion>=2);
+  }finally{stop();}
+});
