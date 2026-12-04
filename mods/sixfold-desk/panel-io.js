@@ -1,10 +1,11 @@
 import * as native from 'herdr';
 import {createHash} from 'crypto';
 import {Buffer} from 'buffer';
-import {getSharedFileHub,filePathKey} from './file-feed.js';
+import {getSharedFileHub,filePathKey,immutable} from './file-feed.js';
 
 const previousText=globalThis.__sixfoldJsonCompatibility??=new Map();
 const metrics=globalThis.__sixfoldJsonMetrics??={nativeReads:0,compatibilityReads:0,errors:0};
+metrics.staleFlushes??=0;metrics.verifyReads??=0;metrics.verifyRepairs??=0;metrics.watchRestarts??=0;metrics.enqueueFailures??=0;
 const deliveries=globalThis.__sixfoldFileDeliveries??=new WeakMap();
 const externalRoots=globalThis.__sixfoldExternalFileRoots??=new Map();
 export const FILE_CHANGED_COMMAND='file-feed-changed';
@@ -43,8 +44,25 @@ export function fileDelivery(cx){
       throw error;
     }
   };
-  return {
-    diagnostics(){return {queued:state.queue.length,acknowledgements:state.acks.length,signaled:state.signaled,wakeScheduled:Boolean(state.wake)};},
+  const api={
+    diagnostics(){return {queued:state.queue.length,acknowledgements:state.acks.length,signaled:state.signaled,wakeScheduled:Boolean(state.wake),
+      pendingMs:state.queue.length&&state.pendingSince?Date.now()-state.pendingSince:0};},
+    // Called from the owning copy's own timer, which already runs in its scope.
+    // A wake command that went to a retired copy, a wake timer that never fired
+    // or a failed schedule all leave the queue waiting; after maxAge the owner
+    // drains it itself instead of waiting for another signal.
+    recoverStale(maxAge=5000){
+      if(!state.queue.length){
+        if(state.signaled&&!state.wake)state.signaled=false;
+        return false;
+      }
+      const at=Date.now();
+      state.pendingSince??=at;
+      if(at-state.pendingSince<maxAge)return false;
+      metrics.staleFlushes++;
+      api.flush();
+      return true;
+    },
     recoverVisible(){
       // run() posts a command and gives no delivery result. A copy which was
       // not shown at that instant could miss it without throwing.
@@ -54,6 +72,7 @@ export function fileDelivery(cx){
     },
     enqueue(callback,value,{awaitDelivery=false}={}){
       const pending=state.queue.findIndex(([deliver])=>deliver===callback);
+      if(!state.queue.length)state.pendingSince=Date.now();
       if(pending<0)state.queue.push([callback,value]);else state.queue[pending][1]=value;
       // A hidden receiver may not consume a native command until it resumes.
       // Keep one signal outstanding and only the latest value per subscriber.
@@ -86,7 +105,7 @@ export function fileDelivery(cx){
       state.wake=null;
       const queued=state.queue.splice(0);
       const acknowledgements=state.acks.splice(0);
-      state.signaled=false;
+      state.signaled=false;state.pendingSince=null;
       for(const [callback,value] of queued){
         const waiters=acknowledgements.filter(item=>item.callback===callback);
         try{callback(value);for(const waiter of waiters)finish(waiter);}
@@ -94,6 +113,7 @@ export function fileDelivery(cx){
       }
     },
   };
+  return api;
 }
 
 export function typedFileReadsAvailable(){return typeof native.readJsonFile==='function';}
@@ -172,7 +192,9 @@ function hubFor(root=native.appHome()){
     start:(body,options,owner)=>owner.spawn(body,options),
     schedule:(ms,fn,owner)=>owner.timer.after(ms,fn,{owner:null}),
     onError:()=>{metrics.errors++;},
-  },{appHome:home,generation:'panel-files-v2'});
+  // v3: hubs gained heal/peek, so a v2 hub is replaced. Within a generation a
+  // hub older than FILE_HUB_API (file-feed.js) is replaced as well.
+  },{appHome:home,generation:'panel-files-v3'});
 }
 
 export const readJsonSnapshot=readJson;
@@ -180,14 +202,27 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
   const receiver=fileDelivery(cx);let live=true;
   const paths=new Map();let invalidated=false;
   const prefixKey=prefix===null?null:filePathKey(prefix);
+  const state={hash:null,status:null,revision:0};
+  // The hub drops a subscriber whose callback throws. A failed wake schedule
+  // must not do that: the value stays queued and recoverStale drains it.
+  const enqueue=value=>{
+    state.revision++;
+    try{receiver.enqueue(deliver,value);}catch{metrics.enqueueFailures++;}
+  };
   const deliver=value=>{
     if(!live)return;
-    if(prefix===null){callback(value);return;}
+    if(prefix===null){
+      const hash=typeof value?.hash==='string'?value.hash:null;
+      // The freshness check may deliver a file before the shared hub does; the
+      // hub's later snapshot with the same hash and status is the same data.
+      if(hash!==null&&hash===state.hash&&value.status===state.status)return;
+      state.hash=hash;state.status=value?.status??null;callback(value);return;
+    }
     const batch=invalidated?[prefix]:[...paths.values()];paths.clear();invalidated=false;
     callback(batch);
   };
   const release=subscribe(value=>{
-    if(prefix===null){receiver.enqueue(deliver,value);return;}
+    if(prefix===null){enqueue(value);return;}
     if(!invalidated)for(const path of Array.isArray(value)?value:[]){
       if(typeof path!=='string'||!path)continue;
       const key=filePathKey(path);
@@ -195,13 +230,73 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
       paths.set(key,path);
       if(paths.size>512){invalidated=true;paths.clear();break;}
     }
-    receiver.enqueue(deliver,null);
+    enqueue(null);
   });
-  return ()=>{live=false;paths.clear();receiver.remove(deliver);release();};
+  const stop=()=>{live=false;paths.clear();receiver.remove(deliver);release();};
+  return {stop,receiver,deliver,state,live:()=>live};
+}
+// A bounded freshness check for one JSON subscription, independent of the
+// shared watch and the wake command. It runs in the owner's spawned task, reads
+// with the hash this copy last received (a native hash hit returns no value and
+// parses nothing), and only acts when the file differs from what was delivered.
+// An answer is dropped when anything reached this subscription during the read
+// or a newer check started. A hub read outstanding for STUCK_READ_MS restarts
+// the hub's watch at once (dropping stuck reads and rereading every subscribed
+// file); a hub whose cached hash differs from disk with no read running on two
+// checks in a row is restarted too. Otherwise a repair hands the value to the
+// hub (accept), which retires any older read still in flight for the path.
+const STUCK_READ_MS=20000;
+function verifier(owned,path,root){
+  let checking=0,token=0,hubBehind=0;
+  return owner=>{
+    const at=Date.now();
+    if(!owned.live()||!typedFileReadsAvailable()||(checking&&at-checking<60000))return false;
+    checking=at;
+    const mine=++token,revision=owned.state.revision,delivered=owned.state.hash;
+    // Hub reads started up to now may finish with data older than this read.
+    let started=Infinity;try{started=hubFor(root).peek?.(path)?.started??Infinity;}catch{/* checked again below */}
+    const check=async()=>{
+      try{
+        metrics.verifyReads++;
+        const result=await readJson(path,{hash:delivered});
+        if(mine!==token||!owned.live()||result.status!=='ready')return;
+        const hub=hubFor(root);
+        let restarted=false;
+        if(typeof hub.peek==='function'&&typeof hub.heal==='function'){
+          const seen=hub.peek(path);
+          // A read in flight for a moment is normal and counts neither way.
+          if(seen?.pending)restarted=seen.age>=STUCK_READ_MS;
+          else{hubBehind=seen&&seen.hash!==result.hash?hubBehind+1:0;restarted=hubBehind>=2;}
+          if(restarted){hubBehind=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
+          else hub.heal(owner);
+        }else{metrics.errors++;metrics.lastErrorKind='hub_without_heal';}
+        if(owned.state.revision!==revision){metrics.verifyDiscards=(metrics.verifyDiscards??0)+1;return;}
+        if(result.hash===delivered||!Object.prototype.hasOwnProperty.call(result,'value'))return;
+        metrics.verifyRepairs++;
+        // Replace any older queued value for this subscriber, then drain in this scope.
+        // Order against the hub: a hub read that started before this one is retired
+        // so its older answer cannot follow this delivery.
+        // A forced restart already started a newer read of its own, so it is left to finish.
+        if(!restarted&&typeof hub.accept==='function')hub.accept(path,{status:'ready',hash:result.hash,value:result.value},{started});
+        const snapshot=Object.freeze({status:'ready',hash:result.hash,value:immutable(result.value),changed:true});
+        owned.state.revision++;
+        try{owned.receiver.enqueue(owned.deliver,snapshot);}catch{metrics.enqueueFailures++;}
+        owned.receiver.flush();
+      }catch(error){metrics.errors++;metrics.lastError=String(error?.stack||error).slice(0,300);}
+      finally{if(mine===token)checking=0;}
+    };
+    try{if(typeof owner?.spawn==='function')owner.spawn(check);else check();}catch{if(mine===token)checking=0;return false;}
+    return true;
+  };
 }
 export function refreshJsonFile(path){return hubFor(rootFor(path)).refresh(path);}
-export function subscribeJsonFile(cx,path,callback){const root=rootFor(path);return ownedSubscription(cx,send=>hubFor(root).subscribe(path,send,cx),callback);}
-export function subscribeFileChanges(cx,prefix,callback){const root=rootFor(prefix,true);return ownedSubscription(cx,send=>hubFor(root).subscribeChanges(prefix,send,cx),callback,prefix);}
+// Returns the release function. Its `verify(owner)` runs one freshness check
+// (see verifier) for callers that own a bounded timer for it.
+export function subscribeJsonFile(cx,path,callback){
+  const root=rootFor(path),owned=ownedSubscription(cx,send=>hubFor(root).subscribe(path,send,cx),callback);
+  const stop=()=>owned.stop();stop.verify=verifier(owned,path,root);return stop;
+}
+export function subscribeFileChanges(cx,prefix,callback){const root=rootFor(prefix,true);return ownedSubscription(cx,send=>hubFor(root).subscribeChanges(prefix,send,cx),callback,prefix).stop;}
 
 export function panelIoDiagnostics(){return {...metrics,backgroundJson:typedFileReadsAvailable(),
   liveEvents:[...(globalThis.__sixfoldLiveEventSamplesV2?.values()??[])].map(service=>service.inspect())};}
