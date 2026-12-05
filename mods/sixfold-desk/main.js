@@ -23,7 +23,7 @@ import { paneUsage } from './session-usage.js';
 import { paneMeta, paneMetaChip, showPaneIndex, showTitle } from './pane-meta.js';
 import { paneWork, paneWorkChip } from './pane-work.js';
 import { watchBadges, workspaceBadges } from './badges.js';
-import { watchAsks, askSection, hasAsks, paneAskButton, askPopup, spaceAskView, openAskPopup } from './asks.js';
+import { watchAsks, askSection, hasAsks, paneAskButton, initAskPopup, askPopup, spaceAskView, openAskPopup } from './asks.js';
 import { mountRepoFlow, repoComputerChips, repoFlowHeight } from './repo-flow-view.js';
 import { askFor } from './ask-model.js';
 import { watchReports, reportsSection } from './session-reports.js';
@@ -137,6 +137,7 @@ export default class SixfoldDesk extends View {
     this.readMessages = {};
     // The header cat animates natively (pets.js): a pane header keeps no timer of its own.
     if (props()?.role === 'pane') return;
+    if (props()?.role === 'ask') { initAskPopup(this, cx); return; }
     if (props()?.role !== 'sidebar') return;
     const fileReceiver=fileDelivery(cx);
     this.sidebarVisible=typeof window!=='function'||window()?.visible!==false;
@@ -531,7 +532,7 @@ export default class SixfoldDesk extends View {
   close(){
     this.repoActivity?.dispose();
     this.stopLegacyMotion();
-    this.stopAsks?.();this.stopReports?.();
+    this.stopAsks?.();this.disposeAskPopup?.();this.stopReports?.();
     this.classicCards?.dispose();
     this.stopArrivals?.();
     this.linkFlowTimer?.cancel();this.linkWakeTimer?.cancel();this.cometTimer?.cancel();

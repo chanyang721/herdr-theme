@@ -322,13 +322,15 @@ test('popup shows only its pane, pages through several cards, and keeps long opt
   assert.equal(find(tree, 'sf-ask-next').click(event, a.cx), undefined); assert.equal(a.view.askPage, 2, 'last page stays');
   assert.deepEqual(f.focus, []); assert.deepEqual(f.calls.filter(c => c[0] !== 'setShared'), []);
 });
-test('a pane queue keeps choices and drops requests that cannot be resolved there', async () => {
-  const waiting = card('waiting', 'pane-a', {answerable: false});
-  const freeText = card('text', 'pane-a', {actions: [{id: 'send', label: 'Send', requiresText: true}, {id: 'cancel', label: 'Cancel'}]});
-  const incomplete = {...multi, id: 'incomplete', actions: [...multi.actions, {id: 'allow', label: 'Allow'}], questions: [...multi.questions, {id: 'why', title: 'Why?', options: []}]};
-  const f = host([waiting, freeText, incomplete, multi]), mod = await load(f.h);
+test('a pane queue keeps server-issued cards and enforces each card capability without moving focus', async () => {
+  const waiting = card('waiting', 'pane-a', {answerable: false, actions: [], presentation: {reasonKind: 'waiting_terminal'}});
+  const freeText = card('text', 'pane-a', {canReply: true, actions: [{id: 'reply', label: '보내기', primary: true, requiresText: true}, {id: 'dismiss', label: '확인함'}]});
+  const denyOnly = card('deny-only', 'pane-a', {actions: [{id: 'deny', label: 'Deny', allowsMessage: true}]});
+  const cancelOnly = {...multi, id: 'cancel-only', actions: [{id: 'cancel', label: 'Cancel'}]};
+  const f = host([waiting, freeText, denyOnly, cancelOnly, multi]), mod = await load(f.h);
   const p = await popup(f, mod, 'pane-a');
-  assert.deepEqual(p.view.asks.map(item => item.id), ['multi']);
+  assert.deepEqual(p.view.asks.map(item => item.id), ['waiting', 'text', 'deny-only', 'cancel-only', 'multi']);
+  assert.match(text(p.render()), /페인 프롬프트로 넘어갔습니다/, 'waiting_terminal shows accurate guidance');
   assert.deepEqual(f.focus, []);
 });
 

@@ -1,13 +1,192 @@
-import { div } from 'gpui-kit';
-import { h_flex, v_flex } from 'gpui-base';
+import { div, View } from 'gpui-kit';
+import { h_flex, v_flex, InputState, Input } from 'gpui-base';
 import { exec, writeTextFile, appHome, shared, setShared, openOverlay, closeOverlay, props, panes, spaces, focused, run } from 'herdr';
-import { KIND_WORDS, ASK_WORDS, SUMMARY_KEY, bridgeFrom, parseAsks, questionsOf, actionsOf, choose, complete, actionRequest, requestPath, acceptedReceipt, detailOf, selectionOf,
-  askSummary, summaryFor, groupAsks, cardsFor, queueFor, pageAfter, spaceAsks, spaceAskLayout, clampPage, reconcile, popupHeight, errorText, autoPopupTarget, prunedOpened } from './ask-model.js';
+import { KIND_WORDS, ASK_WORDS, SUMMARY_KEY, bridgeFrom, parseAsks, questionsOf, actionsOf, choose, complete, actionRequest, requestPath, acceptedReceipt, receiptError, detailOf, copyableTextOf, selectionOf,
+  askSummary, summaryFor, groupAsks, cardsFor, queueFor, pageAfter, spaceAsks, spaceAskLayout, clampPage, reconcile, popupHeight, errorText, guidanceText, formatElapsed, autoPopupTarget, prunedOpened } from './ask-model.js';
 
 import {subscribeJsonFile,readJsonSnapshot} from './panel-io.js';
 
 const ROOT = '/data/sixfold';
 let sequence = 0;
+
+// Retained GPUI InputState owner for the ask popup, following panel-retained.js:
+// InputState handles are created ONLY inside AskInputHost.init()/update() — never in
+// render() or click handlers — and keyed by (cardId, revision, fieldKey).
+const askInputRegistry = globalThis.__sixfoldAskInputs ??= new Map();
+let askInputControllerSeq = 0;
+const inputAlive = input => { if (!input) return false; try { input.value(); return true; } catch { return false; } };
+const getInputStateApi = () => (typeof InputState !== 'undefined' ? InputState : null);
+const getInputElApi = () => (typeof Input !== 'undefined' ? Input : null);
+
+function desiredFieldsFor(card, lang) {
+  if (!card) return [];
+  const more = ASK_WORDS[lang] ?? ASK_WORDS.en;
+  const fields = [];
+  if (card.allowCustom) {
+    for (const q of questionsOf(card)) {
+      fields.push({ fieldKey: `custom:${q.id}`, placeholder: more.customPlaceholder });
+    }
+  }
+  if (card.canReply && actionsOf(card).some(a => a.requiresText)) {
+    fields.push({ fieldKey: 'reply', placeholder: more.replyPlaceholder });
+  }
+  if (card.answerable && actionsOf(card).some(a => a.allowsMessage)) {
+    fields.push({ fieldKey: 'deny_message', placeholder: more.denyPlaceholder });
+  }
+  return fields;
+}
+
+const AskInputHost = typeof View === 'function' ? class AskInputHost extends View {
+  init(p) { this.ctrlKey = p.ctrlKey; askInputRegistry.get(p.ctrlKey)?.adopt(p); }
+  update(p) { this.ctrlKey = p.ctrlKey; askInputRegistry.get(p.ctrlKey)?.adopt(p); }
+  render() { return div().w(0).h(0); }
+} : null;
+
+const scopeOf = card => (card ? JSON.stringify([card.id, card.revision]) : '');
+
+function createAskInputController(view, cx) {
+  const ctrlKey = `ask-inputs-${++askInputControllerSeq}-${Date.now().toString(36)}`;
+  const ctrl = {
+    ctrlKey,
+    disposed: false,
+    generation: 0,
+    rev: 0,
+    scope: '',
+    repairing: false,
+    repairScope: '',
+    repairAttempts: 0,
+    handles: new Map(),
+    values: Object.create(null),
+    stale: new Set(),
+    host: null,
+    adopt(p) {
+      if (ctrl.disposed) return;
+      const scope = p.scope || '';
+      const specs = Array.isArray(p.fields) ? p.fields : [];
+      if (scope !== ctrl.scope) {
+        ctrl.generation++;
+        ctrl.scope = scope;
+        ctrl.repairScope = scope;
+        ctrl.repairAttempts = 0;
+        for (const h of ctrl.handles.values()) { try { h?.release?.(); } catch {} }
+        ctrl.handles.clear();
+        ctrl.values = Object.create(null);
+        ctrl.stale.clear();
+      }
+      const wanted = new Set(specs.map(s => s.fieldKey));
+      for (const [fk, h] of [...ctrl.handles]) {
+        if (!wanted.has(fk)) {
+          ctrl.handles.delete(fk);
+          delete ctrl.values[fk];
+          ctrl.stale.delete(fk);
+          try { h?.release?.(); } catch {}
+        }
+      }
+      const inputApi = getInputStateApi();
+      if (typeof inputApi?.new !== 'function') return;
+      const gen = ctrl.generation;
+      for (const spec of specs) {
+        const existing = ctrl.handles.get(spec.fieldKey);
+        if (existing && inputAlive(existing)) continue;
+        const initial = typeof ctrl.values[spec.fieldKey] === 'string' ? ctrl.values[spec.fieldKey] : '';
+        try {
+          const handle = inputApi.new({ placeholder: spec.placeholder, value: initial });
+          handle.on('change', () => {
+            if (ctrl.disposed || ctrl.generation !== gen || !inputAlive(handle)) return;
+            ctrl.values[spec.fieldKey] = handle.value();
+            cx.notify();
+          });
+          if (existing) { try { existing.release?.(); } catch {} }
+          ctrl.handles.set(spec.fieldKey, handle);
+          ctrl.stale.delete(spec.fieldKey);
+        } catch {
+          ctrl.stale.add(spec.fieldKey);
+        }
+      }
+      if (ctrl.stale.size === 0) ctrl.repairAttempts = 0;
+    },
+    sync(card, lang) {
+      if (ctrl.disposed || !ctrl.host || typeof ctrl.host.set_props !== 'function') return;
+      const scope = scopeOf(card);
+      const fields = desiredFieldsFor(card, lang);
+      const needsRepair = ctrl.stale.size > 0 || scope !== ctrl.scope
+        || fields.some(f => !inputAlive(ctrl.handles.get(f.fieldKey)));
+      if (!needsRepair) return;
+      try {
+        ctrl.host.set_props({ ctrlKey, scope, fields, rev: ++ctrl.rev });
+      } catch { /* Popup closing or retired host; ignored safely. */ }
+    },
+    scheduleRepair(card, lang) {
+      if (ctrl.disposed || ctrl.repairing || !card || !ctrl.host || typeof ctrl.host.set_props !== 'function') return;
+      if (typeof cx?.spawn !== 'function') return;
+      const targetScope = scopeOf(card);
+      if (ctrl.repairScope !== targetScope) {
+        ctrl.repairScope = targetScope;
+        ctrl.repairAttempts = 0;
+      }
+      if (ctrl.repairAttempts >= 3) return;
+      ctrl.repairing = true;
+      ctrl.repairAttempts++;
+      const gen = ctrl.generation;
+      cx.spawn(async ctx => {
+        try {
+          await Promise.resolve();
+          if (ctrl.disposed || ctrl.generation !== gen) return;
+          const liveCards = view.asks ?? [];
+          const liveCard = liveCards[clampPage(view.askPage ?? 0, liveCards.length)] ?? null;
+          if (!liveCard || scopeOf(liveCard) !== targetScope) return;
+          ctrl.sync(liveCard, lang);
+          (ctx ?? cx).notify();
+        } finally {
+          ctrl.repairing = false;
+        }
+      });
+    },
+    element(fieldKey, card, lang = 'ko') {
+      if (ctrl.disposed || !card) return null;
+      const expected = scopeOf(card);
+      if (ctrl.scope !== expected) {
+        ctrl.scheduleRepair(card, lang);
+        return null;
+      }
+      const handle = ctrl.handles.get(fieldKey);
+      const elApi = getInputElApi();
+      if (handle && inputAlive(handle) && typeof elApi?.new === 'function') {
+        try { return elApi.new(handle); } catch {}
+      }
+      ctrl.stale.add(fieldKey);
+      ctrl.scheduleRepair(card, lang);
+      return null;
+    },
+    snapshot(fieldKey, card) {
+      if (ctrl.disposed || !card || ctrl.scope !== scopeOf(card)) return '';
+      const handle = ctrl.handles.get(fieldKey);
+      if (handle && inputAlive(handle)) {
+        const val = handle.value();
+        ctrl.values[fieldKey] = val;
+        return typeof val === 'string' ? val : '';
+      }
+      return typeof ctrl.values[fieldKey] === 'string' ? ctrl.values[fieldKey] : '';
+    },
+    dispose() {
+      if (ctrl.disposed) return;
+      ctrl.disposed = true;
+      ctrl.generation++;
+      ctrl.repairing = false;
+      for (const h of ctrl.handles.values()) { try { h?.release?.(); } catch {} }
+      ctrl.handles.clear();
+      ctrl.values = Object.create(null);
+      ctrl.stale.clear();
+      askInputRegistry.delete(ctrlKey);
+    },
+  };
+  askInputRegistry.set(ctrlKey, ctrl);
+  if (AskInputHost && typeof cx?.new === 'function') {
+    try { ctrl.host = cx.new(AskInputHost, { ctrlKey, scope: '', fields: [], rev: 0 }); } catch { ctrl.host = null; }
+  }
+  return ctrl;
+}
+
 // Space tabs share these cards; their placement does not change automatic popups.
 export function watchAsks(view, cx) {
   view.stopAsks?.();
@@ -105,31 +284,62 @@ const snapshot = name => readJsonSnapshot(`${appHome()}${ROOT}/${name}.json`).ca
 const valueOf = snap => snap?.status === 'ready' && Object.hasOwn(snap, 'value') ? snap.value : null;
 class ActionError extends Error { constructor(code) { super(code); this.code = code; } }
 // Error codes, not messages: command output never reaches the card.
-export function sendAction(view, card, action, cx) {
+export function sendAction(view, card, action, cx, extra = null) {
   const bridge = view.askBridge;
   if (!bridge || view.askBusy[card.id]) return;
+  const gen = view.askPopupGen ?? 0;
+  // Build and validate the immutable request payload synchronously from click-time snapshots
+  // before entering async spawn, so released GPUI input handles are never read asynchronously.
+  const id = `${Date.now().toString(36)}-${(++sequence).toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  let request;
+  try {
+    request = actionRequest(card, action, view.askChoices[card.id], id, new Date().toISOString(), extra);
+  } catch {
+    view.askErrors[card.id] = 'incomplete';
+    cx.notify();
+    return;
+  }
   view.askBusy[card.id] = true; delete view.askErrors[card.id]; cx.notify();
   cx.spawn(async cx => {
     try {
       const current = bridgeFrom(valueOf(await snapshot('bridge')));
+      if (view.askPopupDisposed || (view.askPopupGen ?? 0) !== gen) return;
       if (JSON.stringify(current) !== JSON.stringify(bridge)) throw new ActionError('changed');
       // The bridge validates the revision too; this only avoids sending an
       // answer to a card that is already gone or was revised on disk.
       const live = parseAsks(valueOf(await snapshot('cards')));
+      if (view.askPopupDisposed || (view.askPopupGen ?? 0) !== gen) return;
       if (!live?.cards.some(item => item.id === card.id && item.revision === card.revision
         && (item.terminal ?? null) === (card.terminal ?? null))) throw new ActionError('stale');
-      const id = `${Date.now().toString(36)}-${(++sequence).toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-      let request;
-      try { request = actionRequest(card, action, view.askChoices[card.id], id, new Date().toISOString()); } catch { throw new ActionError('incomplete'); }
       const path = requestPath(appHome(), id);
       await writeTextFile(path, JSON.stringify(request), null);
       const result = await exec(bridge.python, [bridge.script, ...bridge.args, path]);
-      if (result.code !== 0 || !acceptedReceipt(result.stdout, id)) throw new ActionError('failed');
-      view.asks = (view.asks ?? []).filter(item => item.id !== card.id || item.revision !== card.revision);
-      view.askPage = 0;   // one answer, then the oldest request left
+      if (view.askPopupDisposed || (view.askPopupGen ?? 0) !== gen) return;
+      if (result.code !== 0 || !acceptedReceipt(result.stdout, id)) {
+        throw new ActionError(receiptError(result.stdout, id) ?? 'failed');
+      }
+      const prevCards = view.asks ?? [];
+      const prevPage = clampPage(view.askPage ?? 0, prevCards.length);
+      const prevActive = prevCards[prevPage] ?? null;
+      const nextCards = prevCards.filter(item => item.id !== card.id || item.revision !== card.revision);
+      if (view.askCustomMode && !nextCards.some(item => item.id === card.id)) delete view.askCustomMode[card.id];
       view.askSent?.add(card.id);
-    } catch (error) { view.askErrors[card.id] = error instanceof ActionError ? error.code : 'failed'; }
-    finally { delete view.askBusy[card.id]; cx.notify(); view.refreshAsks?.(cx); }
+      const stillOnSent = !prevActive || (prevActive.id === card.id && prevActive.revision === card.revision);
+      const nextPage = stillOnSent ? 0 : pageAfter(prevCards, prevPage, nextCards);
+      view.asks = nextCards;
+      view.askPage = clampPage(nextPage, nextCards.length);
+      view.askInputs?.sync(nextCards[view.askPage] ?? null, view.askPopupLang ?? 'ko');
+    } catch (error) {
+      if (!view.askPopupDisposed && (view.askPopupGen ?? 0) === gen) {
+        view.askErrors[card.id] = error instanceof ActionError ? error.code : 'failed';
+      }
+    } finally {
+      if (!view.askPopupDisposed) {
+        delete view.askBusy[card.id];
+        cx.notify();
+        view.refreshAsks?.(cx);
+      }
+    }
   });
 }
 const stop = el => el.on_mouse_down('left', (_e, cx) => cx.stop_propagation()).on_mouse_up('left', (_e, cx) => cx.stop_propagation());
@@ -150,7 +360,7 @@ export function openAskPopup(terminal, name, cards, queue = null) {
     own.terminals = queue.terminals.map(t => t ?? null);
     own.names = Object.fromEntries(Object.entries(queue.names ?? {}).filter(([, v]) => typeof v === 'string'));
   }
-  return openOverlay({mod: 'sixfold-desk', kind: 'popup', width: 560, height: popupHeight(cards?.[0]), props: own});
+  return openOverlay({mod: 'sixfold-desk', kind: 'popup', width: 580, height: popupHeight(cards?.[0]), props: own});
 }
 // Only on the person's click: select the pane's tab, then the pane. Returns false when the pane is gone.
 export function goToPane(terminal) {
@@ -187,13 +397,14 @@ export function askSection(view, t, lang, nameOf) {
     .child(v_flex().id('sf-ask-groups').gap(4).max_h(GROUP_ROWS * 30).overflow_y_scrollbar().children(groups.map((group, gi) => {
       const first = group.cards[0], name = group.terminal ? nameOf(group.terminal) : more.unassigned;
       const failed = group.cards.some(card => view.askErrors?.[card.id]);
+      const badge = first.presentation?.badge || kindLabel(lang, first.kind);
       return stop(h_flex().id(`sf-ask-group-${gi}`).flex_none().gap(5).items_center().px(6).py(3).rounded(4).bg(t.chrome).border(1)
         .border_color(failed ? t.blocked : t.border).cursor_pointer()
-        .tooltip(group.cards.map(card => `${kindLabel(lang, card.kind)} · ${card.title}${card.answerable === false ? ` (${more.paneOnly})` : ''}`).join('\n'))
+        .tooltip(group.cards.map(card => `${card.presentation?.badge || kindLabel(lang, card.kind)} · ${card.presentation?.headline || card.title}${card.answerable === false ? ` (${more.paneOnly})` : ''}`).join('\n'))
         .on_click((_e, cx) => { cx.stop_propagation(); openAskPopup(group.terminal, name, group.cards); })
-        .child(div().flex_none().px(4).rounded(3).bg(t.blocked).text_color(t.background).text_size(9).child(kindLabel(lang, first.kind)))
+        .child(div().flex_none().px(4).rounded(3).bg(t.blocked).text_color(t.background).text_size(9).child(badge))
         .child(div().flex_none().max_w(110).truncate().text_size(10).text_color(t.foreground).child(name))
-        .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child(first.title))
+        .child(div().flex_1().min_w(0).truncate().text_size(10).text_color(t.dim).child(first.presentation?.headline || first.title))
         .when(group.cards.length > 1, e => e.child(div().flex_none().text_size(10).text_color(t.blocked).child(more.count(group.cards.length)))));
     })))
     .when(groups.length > GROUP_ROWS, e => e.child(div().text_size(9).text_color(t.muted).child(more.more(groups.length))));
@@ -228,11 +439,25 @@ export function spaceAskView(requests, space, t, lang, {bounds, onOpen, panes = 
   return tab;
 }
 
+function customAnswersSnapshot(view, card) {
+  const modes = view.askCustomMode?.[card.id];
+  if (!modes || !card.allowCustom) return null;
+  const out = {};
+  for (const q of questionsOf(card)) {
+    if (modes[q.id]) {
+      out[q.id] = view.askInputs?.snapshot(`custom:${q.id}`, card) ?? '';
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 // The popup copy reads the neutral files itself (no subscription of its own);
 // the sidebar's summary version tells it when to read again.
-function loadPopup(view, cx) {
+function loadPopup(view, cx, lang = 'ko') {
+  if (view.askPopupDisposed) return;
   if (view.askLoading) { view.askReload = true; return; }
   const terminal = props()?.terminal ?? null, terminals = Array.isArray(props()?.terminals) ? props().terminals : null;
+  const gen = view.askPopupGen ?? 0;
   view.askLoading = true;
   cx.spawn(async cx => {
     try {
@@ -242,6 +467,7 @@ function loadPopup(view, cx) {
         // change or explicit retry, never by every render.
         view.askLoadedV = shared(SUMMARY_KEY)?.v ?? '';
         const [b, c] = await Promise.all([snapshot('bridge'), snapshot('cards')]);
+        if (view.askPopupDisposed || (view.askPopupGen ?? 0) !== gen) return;
         const bridge = b.status === 'ready' ? bridgeFrom(valueOf(b)) : null;
         const parsed = bridge && c.status === 'ready' ? parseAsks(valueOf(c)) : null;
         // Only a missing bridge file hides cards. Unreadable, oversized or
@@ -259,35 +485,82 @@ function loadPopup(view, cx) {
         view.askChoices = result.choices; view.askRevised = Boolean(view.askRevised) || (view.asks !== null && result.revised);
         view.askExpired = (view.askExpired ?? 0) + (view.asks !== null ? result.expired : 0);
         for (const id of Object.keys(view.askErrors)) if (!next.some(card => card.id === id)) delete view.askErrors[id];
+        for (const id of Object.keys(view.askCustomMode ?? {})) {
+          const prev = (view.asks ?? []).find(x => x.id === id);
+          const cur = next.find(x => x.id === id);
+          if (!cur || (prev && prev.revision !== cur.revision)) delete view.askCustomMode[id];
+        }
         // The card on screen stays while it is open; once it is gone the oldest one shows.
         view.askPage = view.asks === null ? 0 : pageAfter(view.asks, view.askPage, next);
         view.asks = next; view.askBridge = bridge; view.askLoadFailed = false;
         view.askPage = clampPage(view.askPage, next.length);
-      } while (view.askReload);
-    } finally { view.askLoading = false; cx.notify(); }
+        const active = next[view.askPage] ?? null;
+        view.askInputs?.sync(active, lang);
+      } while (view.askReload && !view.askPopupDisposed);
+    } finally {
+      view.askLoading = false;
+      if (!view.askPopupDisposed) cx.notify();
+    }
   });
 }
+
+export function disposeAskPopup(view) {
+  if (!view) return;
+  view.askPopupDisposed = true;
+  view.askPopupGen = (view.askPopupGen ?? 0) + 1;
+  view.askCopiedKey = null;
+  view.askInputs?.dispose();
+  view.askInputs = null;
+}
+
+export function initAskPopup(view, cx, lang = 'ko') {
+  if (view.askPopupReady) return;
+  view.askPopupReady = true; view.askPopupDisposed = false; view.askPopupGen = 1; view.askPopupLang = lang;
+  view.asks = null; view.askChoices = Object.create(null); view.askCustomMode = Object.create(null);
+  view.askBusy = Object.create(null); view.askErrors = Object.create(null);
+  view.askSent = new Set(); view.askUnconfirmed = []; view.askPage = 0; view.askExpired = 0;
+  view.askInputs = createAskInputController(view, cx);
+  view.refreshAsks = context => loadPopup(view, context ?? cx, lang);
+  view.disposeAskPopup = () => disposeAskPopup(view);
+  loadPopup(view, cx, lang);
+}
+
 export function askPopup(view, t, lang, cx) {
+  view.askPopupLang = lang;
   if (!view.askPopupReady) {
-    view.askPopupReady = true; view.asks = null; view.askChoices = Object.create(null); view.askBusy = Object.create(null);
-    view.askErrors = Object.create(null); view.askSent = new Set(); view.askUnconfirmed = []; view.askPage = 0; view.askExpired = 0;
-    view.refreshAsks = context => loadPopup(view, context ?? cx);
-    loadPopup(view, cx);
-  } else if ((shared(SUMMARY_KEY)?.v ?? '') !== view.askLoadedV && !view.askLoading) loadPopup(view, cx);
+    initAskPopup(view, cx, lang);
+  } else if ((shared(SUMMARY_KEY)?.v ?? '') !== view.askLoadedV && !view.askLoading) {
+    loadPopup(view, cx, lang);
+  }
   const words = KIND_WORDS[lang] ?? KIND_WORDS.en, more = ASK_WORDS[lang] ?? ASK_WORDS.en;
   const cards = view.asks ?? [], page = clampPage(view.askPage, cards.length), card = cards[page] ?? null;
   const names = props()?.names ?? {}, queued = Array.isArray(props()?.terminals);
   const paneName = card && queued ? (names[card.terminal ?? ''] || card.terminal || more.unassigned) : null;
   const name = [props()?.name || props()?.terminal || more.unassigned, paneName].filter(Boolean).join(' · '), overlay = props()?.overlay;
-  const close = () => { if (overlay) closeOverlay(overlay); };
+  const close = () => { disposeAskPopup(view); if (overlay) closeOverlay(overlay); };
+  const switchPage = (nextPage, context) => {
+    view.askPage = nextPage;
+    view.askInputs?.sync(cards[nextPage] ?? null, lang);
+    context.notify();
+  };
+  const badgeText = card ? (card.presentation?.badge || kindLabel(lang, card.kind)) : '';
+  const elapsed = card ? formatElapsed(card.createdAt, lang) : '';
+  const copyText = card ? copyableTextOf(card) : '';
+  const canCopy = Boolean(card && copyText && typeof cx?.write_to_clipboard === 'function');
+  const isCopied = Boolean(card && view.askCopiedKey === scopeOf(card));
   const header = h_flex().gap(8).items_center().px(14).py(10).border_b(1).border_color(t.border)
     .when(Boolean(card), e => e.child(div().flex_none().px(6).py(1).rounded(3).bg(t.blocked).text_color(t.background).text_size(11).font_bold()
-      .child(kindLabel(lang, card.kind))))
+      .child(badgeText)))
     .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(name))
+    .when(Boolean(elapsed), e => e.child(div().flex_none().text_size(10).text_color(t.dim).child(elapsed)))
     .when(cards.length > 1, e => e.child(h_flex().gap(4).items_center()
-      .child(button('sf-ask-prev', '‹', t.foreground, t, cx => { view.askPage = page - 1; cx.notify(); }, page > 0))
+      .child(button('sf-ask-prev', '‹', t.foreground, t, c => switchPage(page - 1, c), page > 0))
       .child(div().text_size(11).text_color(t.muted).child(more.queue ? more.queue(page + 1, cards.length) : `${page + 1}/${cards.length}`))
-      .child(button('sf-ask-next', '›', t.foreground, t, cx => { view.askPage = page + 1; cx.notify(); }, page < cards.length - 1))))
+      .child(button('sf-ask-next', '›', t.foreground, t, c => switchPage(page + 1, c), page < cards.length - 1))))
+    .when(canCopy, e => e.child(button(`sf-ask-copy-${card.id}`, isCopied ? more.copied : more.copy,
+      isCopied ? (t.working ?? t.accent) : t.muted, t, c => {
+        try { c.write_to_clipboard(copyText); view.askCopiedKey = scopeOf(card); c.notify(); } catch {}
+      })))
     .child(button('sf-ask-close', more.close, t.muted, t, () => close()));
   const notices = v_flex().gap(3).px(14)
     .when(Boolean(view.askRevised), e => e.child(div().text_size(11).text_color(t.blocked).child(more.revised)))
@@ -297,49 +570,116 @@ export function askPopup(view, t, lang, cx) {
     // A failed re-read keeps the last cards on screen but says so, with a retry.
     .when(view.asks !== null && Boolean(view.askLoadFailed), e => e.child(h_flex().gap(8).items_center()
       .child(div().flex_1().min_w(0).text_size(11).text_color(t.blocked).child(more.refreshFailed))
-      .child(button('sf-ask-reload', more.retry, t.foreground, t, cx => loadPopup(view, cx)))));
+      .child(button('sf-ask-reload', more.retry, t.foreground, t, c => loadPopup(view, c, lang)))));
   let body;
   if (view.asks === null) body = view.askLoadFailed
     ? h_flex().gap(8).items_center().px(14).py(12).child(div().text_size(12).text_color(t.blocked).child(more.loadFailed))
-      .child(button('sf-ask-retry', more.retry, t.foreground, t, cx => loadPopup(view, cx)))
+      .child(button('sf-ask-retry', more.retry, t.foreground, t, c => loadPopup(view, c, lang)))
     : div().px(14).py(12).text_size(12).text_color(t.muted).child(more.loading);
   else if (!card) body = div().px(14).py(12).text_size(12).text_color(t.muted).child(more.none);
   else {
     const busy = Boolean(view.askBusy[card.id]), selected = view.askChoices[card.id] ?? {}, questions = questionsOf(card), actions = actionsOf(card);
+    const customModes = view.askCustomMode[card.id] ?? {};
+    const customSnap = customAnswersSnapshot(view, card);
     const error = view.askErrors[card.id];
+    const headline = card.presentation?.headline || card.title;
+    const facts = card.presentation?.facts ?? [];
+    const hasPane = Boolean(card.terminal && typeof panes === 'function' && panes().some(p => p.terminal === card.terminal));
+    const replyAction = actions.find(a => a.requiresText);
+    const denyMessageAction = actions.find(a => a.allowsMessage);
+    const replySnap = replyAction ? (view.askInputs?.snapshot('reply', card) ?? '') : '';
+    const replyBox = replyAction ? view.askInputs?.element('reply', card, lang) : null;
+    const denyBox = denyMessageAction ? view.askInputs?.element('deny_message', card, lang) : null;
+    const showGuidance = card.answerable === false || card.presentation?.reasonKind === 'approval_wait'
+      || (card.kind !== 'question' && !actions.some(a => a.id === 'allow'));
     // overflow_y_scroll, not ..._scrollbar: the popup sizes to its content, and the
     // scrollbar variant collapses this body to zero height there (seen in a real render).
     body = v_flex().id(`sf-ask-body-${card.id}`).flex_1().min_h(0).overflow_y_scroll().gap(10).px(14).py(10)
-      .child(div().text_size(14).text_color(t.foreground).font_bold().child(card.title))
+      .child(div().text_size(14).text_color(t.foreground).font_bold().child(headline))
+      .when(facts.length > 0, e => e.child(v_flex().gap(3).px(10).py(7).rounded(4).bg(t.surface).border(1).border_color(t.border)
+        .children(facts.map((f, fi) => h_flex().id(`sf-ask-fact-${card.id}-${fi}`).gap(8).items_start()
+          .child(div().flex_none().w(68).text_size(11).font_bold().text_color(t.muted).child(f.label))
+          .child(div().flex_1().min_w(0).text_size(11).text_color(t.foreground).child(f.value))))))
+      // Full approval arguments stay unfolded (never hidden behind a toggle before Allow).
       .when(Boolean(detailOf(card)), e => e.child(div().px(10).py(8).rounded(4).bg(t.surface).border(1).border_color(t.border)
         .text_size(12).text_color(t.foreground).child(detailOf(card))))
-      .children(questions.map((q, qi) => v_flex().gap(4)
-        .child(div().text_size(12).text_color(t.muted).child(q.multi ? `${q.title} (${lang === 'ko' ? '여러 개 선택' : 'choose any'})` : q.title))
-        .children(q.options.map((option, oi) => {
-          const on = selectionOf(selected, q.id).includes(option.id);
-          return stop(h_flex().id(`sf-ask-${card.id}-q${qi}-o${oi}`).gap(8).items_start().px(10).py(6).rounded(4).border(1)
-            .border_color(on ? t.accent : t.border).bg(on ? t.selected : t.background).cursor_pointer()
-            .on_click((_e, cx) => {
-              cx.stop_propagation(); if (busy) return;
-              const choices = choose(view.askChoices[card.id], q, option.id); view.askChoices[card.id] = choices; view.askRevised = false;
-              const submit = questions.length === 1 && !q.multi && complete(card, choices) && actions.find(a => a.autoSubmit);
-              if (submit) sendAction(view, card, submit.id, cx); else cx.notify();
-            })
-            .child(div().flex_none().text_size(12).text_color(on ? t.accent : t.dim).child(q.multi ? (on ? '☑' : '☐') : (on ? '●' : '○')))
-            .child(div().flex_1().min_w(0).text_size(12).text_color(busy ? t.dim : t.foreground).child(option.label)));
-        }))))
-      // Display only: the request waits in its own pane. The person may go there; nothing answers here.
-      .when(card.answerable === false, e => e.child(v_flex().id(`sf-ask-in-pane-${card.id}`).gap(6).px(10).py(8).rounded(4).border(1).border_color(t.blocked)
-        .child(div().text_size(12).text_color(t.blocked).child(more.inPane))
-        .when(Boolean(card.terminal && panes().some(p => p.terminal === card.terminal)), row => row.child(h_flex().child(
+      .children(questions.map((q, qi) => {
+        const isCustom = Boolean(card.allowCustom && customModes[q.id]);
+        const customBox = isCustom ? view.askInputs?.element(`custom:${q.id}`, card, lang) : null;
+        return v_flex().gap(4)
+          .child(div().text_size(12).text_color(t.muted).child(q.multi ? `${q.title} (${lang === 'ko' ? '여러 개 선택' : 'choose any'})` : q.title))
+          .children(q.options.map((option, oi) => {
+            const on = !isCustom && selectionOf(selected, q.id).includes(option.id);
+            return stop(h_flex().id(`sf-ask-${card.id}-q${qi}-o${oi}`).gap(8).items_start().px(10).py(6).rounded(4).border(1)
+              .border_color(on ? t.accent : t.border).bg(on ? t.selected : t.background).cursor_pointer()
+              .on_click((_e, c) => {
+                c.stop_propagation(); if (busy) return;
+                if (view.askCustomMode[card.id]) delete view.askCustomMode[card.id][q.id];
+                const choices = choose(view.askChoices[card.id], q, option.id); view.askChoices[card.id] = choices; view.askRevised = false;
+                const snap = customAnswersSnapshot(view, card);
+                const submit = questions.length === 1 && !q.multi && !snap && complete(card, choices, null) && actions.find(a => a.autoSubmit);
+                if (submit) sendAction(view, card, submit.id, c); else c.notify();
+              })
+              .child(div().flex_none().text_size(12).text_color(on ? t.accent : t.dim).child(q.multi ? (on ? '☑' : '☐') : (on ? '●' : '○')))
+              .child(v_flex().flex_1().min_w(0).gap(2)
+                .child(div().text_size(12).text_color(busy ? t.dim : t.foreground).child(option.label))
+                .when(Boolean(option.description), d => d.child(div().text_size(11).text_color(t.muted).child(option.description)))));
+          }))
+          .when(card.allowCustom && q.options.length > 0, e => e.child(v_flex().gap(5)
+            .child(stop(h_flex().id(`sf-ask-${card.id}-q${qi}-custom`).gap(8).items_center().px(10).py(6).rounded(4).border(1)
+              .border_color(isCustom ? t.accent : t.border).bg(isCustom ? t.selected : t.background).cursor_pointer()
+              .on_click((_e, c) => {
+                c.stop_propagation(); if (busy) return;
+                view.askCustomMode[card.id] = { ...(view.askCustomMode[card.id] ?? {}), [q.id]: true };
+                if (view.askChoices[card.id]) {
+                  const nextChoices = { ...view.askChoices[card.id] };
+                  delete nextChoices[q.id];
+                  view.askChoices[card.id] = nextChoices;
+                }
+                view.askRevised = false;
+                view.askInputs?.sync(card, lang);
+                c.notify();
+              })
+              .child(div().flex_none().text_size(12).text_color(isCustom ? t.accent : t.dim).child(isCustom ? '●' : '○'))
+              .child(div().flex_1().min_w(0).text_size(12).text_color(busy ? t.dim : t.foreground).child(more.customOption))))
+            .when(Boolean(isCustom && customBox), box => box.child(stop(div().px(8).py(4).rounded(4).bg(t.background).border(1).border_color(t.accent)
+              .child(customBox.w_full().h(30).text_size(12).text_color(t.foreground)))))));
+      }))
+      .when(Boolean(replyAction && replyBox), e => e.child(v_flex().id(`sf-ask-reply-wrap-${card.id}`).gap(4)
+        .child(stop(div().px(8).py(4).rounded(4).bg(t.background).border(1).border_color(t.border)
+          .child(replyBox.w_full().h(32).text_size(12).text_color(t.foreground))))))
+      .when(Boolean(denyMessageAction && denyBox), e => e.child(v_flex().id(`sf-ask-deny-msg-wrap-${card.id}`).gap(4)
+        .child(stop(div().px(8).py(4).rounded(4).bg(t.background).border(1).border_color(t.border)
+          .child(denyBox.w_full().h(28).text_size(11).text_color(t.foreground))))))
+      .when(showGuidance, e => e.child(v_flex().id(`sf-ask-in-pane-${card.id}`).gap(6).px(10).py(8).rounded(4).border(1).border_color(t.blocked)
+        .child(div().text_size(12).text_color(t.blocked).child(guidanceText(lang, card)))
+        .when(hasPane, row => row.child(h_flex().child(
           button(`sf-ask-go-${card.id}`, more.goPane, t.working, t, () => { if (goToPane(card.terminal)) close(); }))))))
-      .child(h_flex().flex_wrap().gap(6).items_center().pt(2).children(actions.map((action, i) => button(`sf-ask-${card.id}-action-${i}`, action.label,
-        action.primary ? t.working : t.foreground, t, cx => sendAction(view, card, action.id, cx), !busy && (!action.requiresAnswers || complete(card, selected)))))
+      .child(h_flex().flex_wrap().gap(6).items_center().pt(2)
+        .children(actions.map((action, i) => {
+          const enabled = !busy
+            && (!action.requiresAnswers || complete(card, selected, customSnap))
+            && (!action.requiresText || replySnap.trim().length > 0);
+          return button(`sf-ask-${card.id}-action-${i}`, action.label,
+            action.primary ? t.working : (action.id === 'dismiss' ? t.muted : t.foreground),
+            t, c => {
+              const extra = {};
+              if (action.requiresAnswers) {
+                const snap = customAnswersSnapshot(view, card);
+                if (snap) extra.custom = snap;
+              }
+              if (action.requiresText) extra.text = view.askInputs?.snapshot('reply', card) ?? '';
+              if (action.allowsMessage) extra.message = view.askInputs?.snapshot('deny_message', card) ?? '';
+              sendAction(view, card, action.id, c, extra);
+            }, enabled);
+        }))
+        .when(hasPane && !showGuidance, e => e.child(button(`sf-ask-go-inline-${card.id}`, more.goPane, t.muted, t, () => { if (goToPane(card.terminal)) close(); })))
         .when(busy, e => e.child(div().text_size(11).text_color(t.muted).child(more.sending))))
       .when(Boolean(error), e => e.child(div().px(10).py(6).rounded(4).border(1).border_color(t.blocked)
         .text_size(11).text_color(t.blocked).child(`${words.failed}: ${errorText(lang, error)}`)));
   }
   return v_flex().id('sf-ask-popup').size_full().bg(t.popover ?? t.chrome).text_color(t.foreground)
+    .when(Boolean(view.askInputs?.host), e => e.child(view.askInputs.host))
     .child(header).child(notices).child(body)
     .child(div().px(14).py(8).border_t(1).border_color(t.border).text_size(10).text_color(t.dim).child(more.closeHint));
 }

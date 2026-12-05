@@ -70,6 +70,8 @@ export function cleanFeedAsks(raw, spaceIds, agentIds) {
     id: item.id, revision: text(item.revision, 160), kind: ASK_KINDS.includes(item.kind) ? item.kind : null,
     title: text(item.title, 500), space: spaceIds.has(item.space) ? item.space : null,
     agent: spaceIds.has(item.space) && agentIds.has(item.agent) ? item.agent : null,
+    answerable: item.answerable !== false,
+    created_at: text(item.created_at, 40) || null,
   } : null);
 }
 // The Repo Flow stage DTO (panel-feed.md «repo_flow»: the same observation as repo_activity,
