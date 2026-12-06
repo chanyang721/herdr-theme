@@ -343,6 +343,38 @@ fn read_status(cli: &str, home: &Path, runtime: &mut dyn UpdateRuntime) -> Resul
     }
     Ok(status)
 }
+/// Remote peer reachability warnings in `herdr-app status` (e.g.
+/// `layout sub2: cannot reach rqiripj-lan: ssh: ...`) reflect an offline remote
+/// host rather than a local theme, mod, or layout error.
+fn is_remote_reachability_warning(error: &Value) -> bool {
+    let Some(msg) = error.as_str() else {
+        return false;
+    };
+    let Some(rest) = msg.strip_prefix("layout ") else {
+        return false;
+    };
+    let Some((machine, detail)) = rest.split_once(": ") else {
+        return false;
+    };
+    let machine = machine.trim();
+    if machine.is_empty() || machine.eq_ignore_ascii_case("local") {
+        return false;
+    }
+    let detail = detail.trim().to_ascii_lowercase();
+    detail.starts_with("cannot reach ")
+        || detail.starts_with("machine unavailable")
+        || detail.contains("ssh: connect to host ")
+        || detail.contains("connection timed out")
+        || detail.contains("connection refused")
+        || detail.contains("no route to host")
+        || detail.contains("host is down")
+}
+fn blocking_errors(status: &Value) -> Vec<Value> {
+    arr(&status["errors"])
+        .into_iter()
+        .filter(|error| !is_remote_reachability_warning(error))
+        .collect()
+}
 pub fn pinned_inputs(extra: &[(PathBuf, PathBuf)], home: &Path) -> Result<Vec<Input>> {
     let mut inputs = Vec::new();
     for (src, rel) in extra {
@@ -468,7 +500,7 @@ pub fn update_with_runtime(
         }
     }
     let before = read_status(cli, &home, runtime)?;
-    if !arr(&before["errors"]).is_empty() && !allow_unhealthy_before {
+    if !blocking_errors(&before).is_empty() && !allow_unhealthy_before {
         return Err("App already reports errors; diagnose first or use --allow-unhealthy-before for an authorized repair".into());
     }
     files.retain(|(rel, payload, permission)| {
@@ -480,7 +512,7 @@ pub fn update_with_runtime(
         chrono::Utc::now().format("%Y%m%dT%H%M%S.%fZ")
     ));
     if files.is_empty() {
-        if !arr(&before["errors"]).is_empty() {
+        if !blocking_errors(&before).is_empty() {
             return Err("No changed files; the unhealthy app still requires diagnosis".into());
         }
         fs::create_dir_all(&backup)?;
@@ -653,17 +685,15 @@ pub fn update_with_runtime(
                     {
                         return Err("Workspace/tab/focus changed during installation; no focus commands were sent".into());
                     }
-                    if arr(&after["errors"]).is_empty() {
+                    let after_blocking = blocking_errors(&after);
+                    if after_blocking.is_empty() {
                         if first_clean.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
                             break;
                         }
                         first_clean.get_or_insert_with(Instant::now);
                     } else {
                         first_clean = None;
-                        last_error = Some(format!(
-                            "App reports {} errors",
-                            arr(&after["errors"]).len()
-                        ))
+                        last_error = Some(format!("App reports {} errors", after_blocking.len()))
                     }
                 }
                 Err(error) => {
@@ -938,5 +968,31 @@ mod tests {
         assert!(a.join("two").exists());
         exchange(&a, &b).unwrap();
         assert!(a.join("one").exists());
+    }
+    #[test]
+    fn remote_reachability_warnings_do_not_block_local_updates() {
+        assert!(is_remote_reachability_warning(&json!(
+            "layout sub2: cannot reach rqiripj-lan: ssh: connect to host 192.168.200.103 port 22: Connection timed out"
+        )));
+        assert!(is_remote_reachability_warning(&json!(
+            "layout office: machine unavailable"
+        )));
+        assert!(!is_remote_reachability_warning(&json!(
+            "layout local: cannot reach localhost"
+        )));
+        assert!(!is_remote_reachability_warning(&json!(
+            "layout sub2: invalid json"
+        )));
+        assert!(!is_remote_reachability_warning(&json!(
+            "mod sixfold-desk: cannot reach panel"
+        )));
+        assert!(!is_remote_reachability_warning(&json!("broken")));
+        let status = json!({
+            "errors": [
+                "layout sub2: cannot reach rqiripj-lan: ssh: connect to host 192.168.200.103 port 22: Connection timed out",
+                "mod sixfold-desk: syntax error"
+            ]
+        });
+        assert_eq!(blocking_errors(&status).len(), 1);
     }
 }

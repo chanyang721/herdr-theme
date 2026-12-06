@@ -68,7 +68,9 @@ impl update::UpdateRuntime for FakeCli {
                     fs::create_dir_all(&cache)?;
                     fs::write(cache.join("helper.cpython.pyc"), b"compiled")?;
                 }
-                let mut errors = if config["unhealthy"] == true
+                let mut errors = if config["custom_errors"].is_array() {
+                    config["custom_errors"].clone()
+                } else if config["unhealthy"] == true
                     || (current == "old" && config["pre_errors"] == true)
                     || (current != "old" && config["post_fail"] == true)
                 {
@@ -539,4 +541,32 @@ fn test_a_failed_voice_install_fails_the_update() {
         Ok(output(1, String::new()))
     });
     assert!(result.is_err());
+}
+#[test]
+fn test_offline_remote_layout_reachability_warning_does_not_block_theme_update() {
+    let mut f = Fixture::new();
+    let warning = "layout sub2: cannot reach rqiripj-lan: ssh: connect to host 192.168.200.103 port 22: Connection timed out";
+    f.configure(json!({"custom_errors": [warning]}));
+    f.install(&[], false).unwrap();
+    assert_eq!(f.main_text(), "new");
+    assert_eq!(f.receipt()["phase"], "verified");
+    assert_eq!(f.receipt()["before"]["errors"], json!([warning]));
+    assert_eq!(f.receipt()["after"]["errors"], json!([warning]));
+}
+#[test]
+fn test_local_layout_or_mod_errors_still_block_theme_update() {
+    for err in [
+        "layout local: cannot reach localhost",
+        "layout sub2: invalid json",
+        "mod sixfold-desk: TypeError",
+    ] {
+        let mut f = Fixture::new();
+        f.configure(json!({"custom_errors": [err]}));
+        assert!(f
+            .install(&[], false)
+            .unwrap_err()
+            .to_string()
+            .contains("already reports errors"));
+        assert_eq!(f.main_text(), "old");
+    }
 }
