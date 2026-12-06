@@ -160,13 +160,28 @@ const text=(value,color,size=10)=>div().min_w(0).truncate().text_size(size).text
 // Cleanup label colours: waiting reads like the moon glyph, saving and closing
 // keep the teal closing tone, closed is dimmed with its row.
 const cleanupTone=(kind,t)=>kind==='cleanup_wait'?(t.ansi5||t.muted):kind==='closed'?t.dim:(t.ansi6||t.accent);
+const roleViewTone=(tone,color,t)=>tone==='warn'?t.blocked:tone==='accent'?t.accent:tone==='review'?(t.ansi5||t.accent):tone==='teal'?(t.ansi6||t.accent):tone==='active'?color:t.muted;
 function stageBar(agent,tag,color,t,motion,width,cleanup=null,reason='',waitLabel=null){
   const closing=agent.closing;
+  const rv=agent.role_view||null;
   const blocked=agent.status==='blocked'||Boolean(closing?.blocked_reason);
   const tone=closing?(t.ansi6||t.accent):color;
   const active=closing?closing.step-1:Math.max(-1,Math.min(4,agent.stage-1));
-  const tip=closing?closing.blocked_reason||CLOSE[active]:agent.stage===5?(agent.status==='done'?'완료':'수락됨·정리 전'):STAGES[active]||'대기·계획';
+  const tip=closing?closing.blocked_reason||CLOSE[active]:rv?(rv.detail||rv.label):agent.stage===5?(agent.status==='done'?'완료':'수락됨·정리 전'):STAGES[active]||'대기·계획';
   const slot=h_flex().w(width<300?64:120).h(18).flex_none().gap(2).items_center().justify_end().tooltip([tag?.label,reason||tip].filter(Boolean).join(' · '));
+  if(rv&&!closing){
+    if(tag)return slot.child(text(tag.label,blocked?t.blocked:tone,9).flex_1());
+    if(cleanup)return slot.child(text(cleanup.text,cleanupTone(cleanup.kind,t),9).id(`panel-cleanup-${agent.id}`)
+      .accessibility_label(reason||cleanup.text));
+    const narrow=width<300,rvColor=roleViewTone(rv.tone,color,t),labelText=narrow?rv.short_label:rv.label;
+    slot.child(text(labelText,rvColor,9).id(`panel-role-view-${agent.id}`).accessibility_label(rv.detail||rv.label));
+    if(!narrow&&rv.steps){
+      slot.child(h_flex().id(`panel-role-steps-${agent.id}`).gap(2).flex_none().items_center().children(
+        Array.from({length:rv.steps.total},(_,index)=>div().id(`panel-role-step-${agent.id}-${index}`).w(7).h(3).flex_none()
+          .bg(index<rv.steps.current?rvColor:t.border))));
+    }
+    return slot;
+  }
   // A transient message/event tag must not hide an explicit waiting reason.
   // Event packet and arrival effects still run on this row.
   if(waitLabel)return slot.child(text(waitLabel,t.muted,9).id(`panel-wait-${agent.id}`)
@@ -208,7 +223,7 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
   const short=value=>value?(/^[a-z]{2,4}$/.test(value.id)?value.id.toUpperCase():value.label):'';
   const profession=agent.profession?.label||'',group=short(agent.profession)||agent.role_group?.label||'';
   const roleText=group||role;
-  const roleTone=agent.coordinator?t.accent:agent.role==='review'?t.ansi5:agent.role==='integrate'?t.ansi6:null;
+  const roleTone=agent.profession?.id==='clo'||agent.role_view?.kind==='clo'?(t.ansi6||t.accent):agent.coordinator?t.accent:agent.role==='review'?t.ansi5:agent.role==='integrate'?t.ansi6:null;
   const heldTip=others.length?`맡은 이슈 ${others.length+1}개\n지금: ${agent.own_issue||agent.issue||'이슈 미확인'}\n${others.join(', ')}`:'';
   const tagTip=[profession&&`직무 ${profession}`,!profession&&group&&`역할군 ${group}`,agent.coordinator&&'리드 칸 · 이슈에 묶이지 않음',role&&`역할 ${role}`,heldTip].filter(Boolean).join('\n');
   const line=h_flex().id(`panel-agent-content-${agent.id}`).w_full().min_w(0).gap(5).items_center().opacity(ghost?0:1)
@@ -217,7 +232,7 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
   const row=h_flex().id(`panel-agent-${agent.id}`).relative().h(child?PANEL_GEOMETRY.child:ROW).flex_none().pl(child?30+(depth-1)*16:7).pr(7).gap(5).items_center().rounded(3)
     .opacity(dimmed||agent.report_missing?0.52:1)
     .when(born,e=>e.border(1).border_dashed().border_color(color))
-    .tooltip([agent.title,tagTip,agent.tooltip_addr,agent.closing?.blocked_reason,reasonLine,detail.tooltip].filter(Boolean).join('\n'))
+    .tooltip([agent.title,tagTip,agent.role_view?.detail,agent.tooltip_addr,agent.closing?.blocked_reason,reasonLine,detail.tooltip].filter(Boolean).join('\n'))
     .when(Boolean(agent.nav)&&agent.closing?.step!==4,e=>e.cursor_pointer().hover(h=>h.bg(t.hover))
       .on_click((_event,cx)=>{cx.stop_propagation();navigatePanelAgent(agent);}));
   line
@@ -242,7 +257,7 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
     .bg(detail.statusColor|| (status==='blocked'?t.blocked:status==='working'?color:t.dim)));
   const cleanup=child?null:agentCleanupLabel(agent,view.now??Date.now());
   const waitLabel=child||cleanup?null:agentWaitLabel(agent);
-  const showStage=!child&&(agent.closing||tag||cleanup||waitLabel||agent.stage!==5&&status!=='done');
+  const showStage=!child&&(agent.closing||tag||cleanup||waitLabel||Boolean(agent.role_view)||agent.stage!==5&&status!=='done');
   if(showStage&&!stacked)line.child(stageBar(agent,tag,color,t,motion,view.panelWidth||224,cleanup,reasonLine,waitLabel));
   const remembered=agent.closing?.memory;
   // Error and quota marks still take the slot; otherwise a producer state draws

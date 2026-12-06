@@ -134,6 +134,48 @@ function cleanProfession(value) {
       || /[\u0000-\u001f\u007f]/.test(value.label) || Object.keys(value).some(key => key !== 'id' && key !== 'label')) return null;
   return { id: value.id, label: value.label };
 }
+const ROLE_VIEW_KINDS = Object.freeze(['ceo', 'cos', 'clo']);
+const ROLE_VIEW_MODES = Object.freeze(['resident', 'learning']);
+const ROLE_VIEW_STATES = Object.freeze(['decision_wait', 'judgment_wait', 'fix_queue', 'review_queue', 'cleanup_queue', 'active', 'resetting', 'evaluating', 'consolidating', 'ratifying', 'family_wait', 'idle']);
+const ROLE_VIEW_TONES = Object.freeze(['muted', 'active', 'accent', 'review', 'teal', 'warn']);
+const ROLE_VIEW_FAMILIES = Object.freeze(['claude', 'codex', 'agy']);
+const ROLE_VIEW_KEYS = new Set(['kind', 'mode', 'state', 'short_label', 'label', 'tone', 'detail', 'steps', 'needed_family']);
+const ROLE_VIEW_STEP_KEYS = new Set(['current', 'total', 'labels']);
+const ROLE_VIEW_TEXT_RE = /^[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff](?:[^\u0000-\u001f\u007f]*[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff])?$/;
+const validRoleViewText = (value, max) => typeof value === 'string' && ROLE_VIEW_TEXT_RE.test(value) && [...value].length <= max;
+function cleanRoleView(value) {
+  if (!object(value) || Object.keys(value).some(key => !ROLE_VIEW_KEYS.has(key))) return null;
+  if (!ROLE_VIEW_KINDS.includes(value.kind) || !ROLE_VIEW_MODES.includes(value.mode)
+      || !ROLE_VIEW_STATES.includes(value.state) || !ROLE_VIEW_TONES.includes(value.tone)) return null;
+  if (!validRoleViewText(value.short_label, 24) || !validRoleViewText(value.label, 48)) return null;
+  const out = { kind: value.kind, mode: value.mode, state: value.state, short_label: value.short_label, label: value.label, tone: value.tone };
+  if (owns(value, 'detail')) {
+    if (!validRoleViewText(value.detail, 160)) return null;
+    out.detail = value.detail;
+  }
+  if (owns(value, 'needed_family')) {
+    if (!ROLE_VIEW_FAMILIES.includes(value.needed_family)) return null;
+    out.needed_family = value.needed_family;
+  }
+  if (owns(value, 'steps')) {
+    const s = value.steps;
+    if (!object(s) || Object.keys(s).some(key => !ROLE_VIEW_STEP_KEYS.has(key))) return null;
+    if (!Number.isInteger(s.current) || s.current < 0 || s.current > 4
+        || !Number.isInteger(s.total) || s.total < 1 || s.total > 4 || s.current > s.total) return null;
+    const steps = { current: s.current, total: s.total };
+    if (owns(s, 'labels')) {
+      if (!Array.isArray(s.labels) || s.labels.length > 4) return null;
+      const labels = [];
+      for (const item of s.labels) {
+        if (!validRoleViewText(item, 20)) return null;
+        labels.push(item);
+      }
+      steps.labels = labels;
+    }
+    out.steps = steps;
+  }
+  return out;
+}
 function cleanCleanup(value) {
   if (!object(value)) return null;
   const since = time(value.idle_since), due = time(value.due_at), limit = value.limit_s;
@@ -141,7 +183,8 @@ function cleanCleanup(value) {
   return { idle_since: since, limit_s: limit, due_at: due };
 }
 const agentExtras = agent => {
-  const profession = cleanProfession(agent.profession), roleGroup = cleanProfession(agent.role_group);
+  const profession = cleanProfession(agent.profession), roleGroup = cleanProfession(agent.role_group),
+    roleView = cleanRoleView(agent.role_view);
   return ({
   // An unknown state is dropped, not kept as null, so the row falls back to the
   // four-status mark exactly as an older feed does.
@@ -161,6 +204,7 @@ const agentExtras = agent => {
   // under the Slack/Linear line instead of under an issue (2026-11-19). Display only, like role.
   ...(roleGroup ? { role_group: roleGroup } : {}),
   ...(agent.coordinator === true ? { coordinator: true } : {}),
+  ...(roleView ? { role_view: roleView } : {}),
   ...(owns(agent, 'own_issue') ? { own_issue: text(agent.own_issue, 80) || null } : {}),
   ...(owns(agent, 'issues') ? { issues: [...new Set(list(agent.issues, 20).map(key => text(key, 80)).filter(Boolean))] } : {}),
   });
@@ -412,6 +456,7 @@ export function agentCleanupLabel(agent, now = Date.now()) {
 // A compact category for explicit producer evidence only. Unknown reasons remain
 // visible without guessing completion, acceptance or permission to close.
 export function agentWaitLabel(agent) {
+  if (agent?.role_view?.mode === 'resident') return null;
   if (agent?.wait_kind === 'active') return null;
   // A working row draws its live stage bar; a keep reason is about closing a
   // resting pane, so it waits in the tooltip until the row rests.
@@ -761,9 +806,12 @@ export function panelEventStates(feed, now, { previous = null, motion = true } =
   const agentStages=new Map(),stageNames=['대기','배분 중','작업 중','검수 중','수락 대기','수락됨'];  // 완료 is the cleanup target only (agentState)
   let stageRevision=previous?.stageRevision||0,bundleRevision=previous?.bundleRevision||0,overflow=previous?.overflow||0;
   for(const agent of (feed?.spaces||[]).flatMap(space=>space.agents)){
-    const signature=JSON.stringify([agent.stage,agent.closing?.step||0]);agentStages.set(agent.id,signature);
+    const rv=agent.role_view;
+    const closed=agent.state==='closed'||agent.closing?.step===4;
+    const signature=closed?JSON.stringify(['closed']):rv?JSON.stringify(['rv',rv.state,agent.closing?.step||0]):JSON.stringify([agent.stage,agent.closing?.step||0]);
+    agentStages.set(agent.id,signature);
     if(previous?.agentStages?.has(agent.id)&&previous.agentStages.get(agent.id)!==signature){
-      const label=agent.closing?['','보고 작성','경험·결정 저장','기억함 제안','닫힘'][agent.closing.step]:stageNames[agent.stage];
+      const label=closed?'닫힘':agent.closing?['','보고 작성','경험·결정 저장','기억함 제안','닫힘'][agent.closing.step]:rv?rv.label:stageNames[agent.stage];
       const event={id:`stage-${++stageRevision}`,kind:'stage_change',from:agent.id,to:null,label,sourceAt:now,at:now,routeAt:now,drawRoute:false};
       pending.set(event.id,event);
     }

@@ -123,7 +123,39 @@
     },
     "agent": {
       "type": "object",
-      "properties": {"profession": {"$ref": "#/$defs/profession"}, "role_group": {"$ref": "#/$defs/profession"}, "coordinator": {"const": true}}
+      "properties": {"profession": {"$ref": "#/$defs/profession"}, "role_group": {"$ref": "#/$defs/profession"}, "coordinator": {"const": true}, "role_view": {"$ref": "#/$defs/role_view"}}
+    },
+    "role_view_steps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["current", "total"],
+      "properties": {
+        "current": {"type": "integer", "minimum": 0, "maximum": 4},
+        "total": {"type": "integer", "minimum": 1, "maximum": 4},
+        "labels": {"type": "array", "maxItems": 4, "items": {"type": "string", "minLength": 1, "maxLength": 20, "pattern": "^[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff](?:[^\u0000-\u001f\u007f]*[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff])?(?![\\s\\S])"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"total": {"const": 1}}}, "then": {"properties": {"current": {"maximum": 1}}}},
+        {"if": {"properties": {"total": {"const": 2}}}, "then": {"properties": {"current": {"maximum": 2}}}},
+        {"if": {"properties": {"total": {"const": 3}}}, "then": {"properties": {"current": {"maximum": 3}}}},
+        {"if": {"properties": {"total": {"const": 4}}}, "then": {"properties": {"current": {"maximum": 4}}}}
+      ]
+    },
+    "role_view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "mode", "state", "short_label", "label", "tone"],
+      "properties": {
+        "kind": {"enum": ["ceo", "cos", "clo"]},
+        "mode": {"enum": ["resident", "learning"]},
+        "state": {"enum": ["decision_wait", "judgment_wait", "fix_queue", "review_queue", "cleanup_queue", "active", "resetting", "evaluating", "consolidating", "ratifying", "family_wait", "idle"]},
+        "short_label": {"type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff](?:[^\u0000-\u001f\u007f]*[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff])?(?![\\s\\S])"},
+        "label": {"type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff](?:[^\u0000-\u001f\u007f]*[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff])?(?![\\s\\S])"},
+        "tone": {"enum": ["muted", "active", "accent", "review", "teal", "warn"]},
+        "detail": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff](?:[^\u0000-\u001f\u007f]*[^ \u0000-\u001f\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff])?(?![\\s\\S])"},
+        "steps": {"$ref": "#/$defs/role_view_steps"},
+        "needed_family": {"enum": ["claude", "codex", "agy"]}
+      }
     },
     "profession": {
       "type": "object",

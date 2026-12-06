@@ -142,6 +142,12 @@ the portable renderer and fixture checks.
 Agent stages 1–4 fill the distribution, work, review and acceptance slots. Stage
 0 is unstarted; stage 5 completes the task bar. The observed session `status`
 is separate: a pane can still be working after its last task reached stage 5.
+When a row carries optional `role_view` (`kind`: `ceo` | `cos` | `clo`, `mode`:
+`resident` | `learning`, `state`, `short_label`, `label`, `tone`, optional
+`detail`, `steps`, `needed_family`), the stage slot renders that role's compact
+display status instead of the 4-stage worker bar (`short_label` on narrow
+`<300px` slots; `label` plus an optional 3-step learning mini bar on wide slots)
+and resident rows omit close-gate wait labels while keeping reasons in tooltips.
 A changed stage or a new
 event replaces that bar with a label for about 2.5 seconds without moving the task
 title. Initial history is not replayed. A message and a task event share one pixel-art
