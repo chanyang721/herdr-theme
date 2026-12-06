@@ -204,11 +204,12 @@ test('paneHeader renders 7-state reason before glyph and localized label from fe
   delete globalThis.__parityTest;
 });
 
-test('two-line reason rows keep panelLayout and hostedTaskLayout anchors mathematically aligned', async () => {
+test('single-line agent rows keep reasons in tooltip and keep panelLayout and hostedTaskLayout anchors aligned', async () => {
   const store = new Map([['sixfold.motion', false]]);
   const mod = await loadDesk(makeRuntime({ role: 'sidebar', store }));
   const { panelLayout, agentRow, PANEL_GEOMETRY } = mod;
 
+  assert.equal(PANEL_GEOMETRY.reason, 0, 'compact final-overview sidebar rows stay single-line');
   const raw = makePanelFixture({ tool: 'linear', slack: true });
   const [a1, a2, a3] = raw.spaces[0].agents;
   Object.assign(a1, { state: 'working', keep_reason: '하위 작업 2개 있어 유지' });
@@ -221,22 +222,24 @@ test('two-line reason rows keep panelLayout and hostedTaskLayout anchors mathema
   assert.equal(agentRows.length, 3);
 
   const byAgent = id => agentRows.find(r => r.agent.id === id);
-  assert.equal(byAgent(a1.id).height, PANEL_GEOMETRY.row + PANEL_GEOMETRY.reason);
-  assert.equal(byAgent(a2.id).height, PANEL_GEOMETRY.row + PANEL_GEOMETRY.reason, 'closing.blocked_reason also reserves reason height');
+  assert.equal(byAgent(a1.id).height, PANEL_GEOMETRY.row);
+  assert.equal(byAgent(a2.id).height, PANEL_GEOMETRY.row);
   assert.equal(byAgent(a3.id).height, PANEL_GEOMETRY.child, 'child rows stay 20px');
 
-  // Verify every rendered row height matches layout row height and anchor sits on line 1.
+  // Verify every rendered row stays 1 line, omits panel-reason-*, keeps reason in tooltip, and aligns anchors.
   const view = { panelWidth: 320, rowMeta: card.groups.rowMeta, now: Date.now() };
   for (const row of agentRows) {
     const rendered = agentRow(view, row.agent, feed.spaces[0], null, { packets: [], spawning: new Set(), active: [] }, THEME.accent, THEME, false);
     assert.equal(call(rendered, 'h')[1], row.height, `rendered height agrees with layout for ${row.agent.id}`);
+    assert.equal(byId(rendered, `panel-reason-${row.agent.id}`), undefined, `no second reason row for ${row.agent.id}`);
     const isChild = Boolean(card.groups.rowMeta.get(row.agent.id)?.parent);
+    if (!isChild) assert(call(rendered, 'tooltip')[1].includes(row.agent.id === a1.id ? '하위 작업 2개 있어 유지' : '승인 대기'));
     const expectedAnchor = row.y + (isChild ? PANEL_GEOMETRY.child : PANEL_GEOMETRY.row) / 2;
     assert.equal(layout.anchors.get(row.agent.id).y, expectedAnchor);
   }
-  assert.equal(byAgent(a3.id).y, byAgent(a2.id).y + byAgent(a2.id).height, 'child starts immediately below 2-line parent');
+  assert.equal(byAgent(a3.id).y, byAgent(a2.id).y + byAgent(a2.id).height);
 
-  // Verify hostedTaskLayout preserves the exact title-line offset.
+  // Verify hostedTaskLayout preserves the exact row-center offset.
   const hosted = hostedTaskLayout(layout, [{ task: feed.spaces[0], height: card.height + 9, alertHeight: 0 }]);
   for (const row of hosted.cards[0].rows.filter(r => r.kind === 'agent')) {
     const isChild = Boolean(card.groups.rowMeta.get(row.agent.id)?.parent);

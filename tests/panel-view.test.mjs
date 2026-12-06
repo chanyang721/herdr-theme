@@ -611,16 +611,13 @@ const stateRow=async(fields,{motion=false,now=Date.parse('2026-11-09T05:00:00Z')
  const state={packets:[],connections:[],spawning:new Set(),active:[]};
  return {r,view,space,agent,row:r.agentRow(view,agent,space,tag,state,t.accent,t,motion)};
 };
-// Two-line reason rows (ROW 24 + REASON 14): the reason renders on line 2 and stays in the tooltip.
+// Compact rows (ROW 24): the reason lives in the row tooltip, never as a second line.
 const reasonOf=(row,agent)=>{
- const line=byId(row,`panel-reason-${agent.id}`);
- assert(line,'reason line rendered');
- const text=words(line)[0]||'';
- assert(call(row,'tooltip')[1].includes(text),'tooltip preserves the full reason');
- return text;
+ assert.equal(byId(row,`panel-reason-${agent.id}`),undefined,'no reason line');
+ return (call(row,'tooltip')?.[1]||'').split('\n').filter(line=>line!==agent.title&&line!==agent.tooltip_addr).find(line=>line.includes(' · '))||'';
 };
 
-test('a seven-state row draws the packaged glyph and renders its live countdown reason on line 2',async()=>{
+test('a seven-state row draws the packaged glyph and keeps its live countdown reason in the tooltip',async()=>{
  const cleanup={idle_since:'2026-11-09T04:42:00Z',limit_s:1800,due_at:'2026-11-09T05:12:00Z'};
  const {agent,row}=await stateRow({status:'idle',state:'cleanup_wait',cleanup},{motion:true,brief:true});
  const glyph=all(byId(row,`panel-status-${agent.id}`)).find(n=>n.kind==='image');
@@ -628,9 +625,7 @@ test('a seven-state row draws the packaged glyph and renders its live countdown 
  const still=(await stateRow({status:'idle',state:'cleanup_wait',cleanup},{motion:true})).row;
  assert(all(still).find(n=>n.kind==='image').value.endsWith('cleanup_wait-12-dark.png'),'outside it the still PNG');
  assert.equal(reasonOf(row,agent),'정리 대기 · 30분 쉬면 닫힘 (남은 12분)');
- assert.equal(call(row,'h')[1],38,'a reason row adds the 14px reason line');
- assert.equal(call(byId(row,`panel-reason-${agent.id}`),'h')[1],14);
- assert.equal(call(byId(row,`panel-reason-${agent.id}`),'pl')[1],18);
+ assert.equal(call(row,'h')[1],24,'a reason never grows a compact row');
  assert(call(row,'tooltip')[1].includes('남은 12분'));
 });
 
@@ -663,32 +658,28 @@ test('a feed without state keeps the four-status mark, one-line height and no re
  assert.equal(reasonOf(kept.row,kept.agent),'작업 중 · 하위 작업 2개 있어 유지','a keep reason without state uses the four-status label');
 });
 
-test('a reason adds its line height to the card while routes stay centred on the title line and countdown wakes once a minute',async()=>{
+test('a reason never grows the compact card, routes stay centred on the row, and the countdown wakes once a minute',async()=>{
  const now=Date.now(),r=await renderer(false),raw=makePanelFixture();
  Object.assign(raw.spaces[0].agents[0],{status:'idle',state:'cleanup_wait',cleanup:{idle_since:new Date(now-60000).toISOString(),limit_s:1800,due_at:new Date(now+90500).toISOString()}});
  const view=viewFor(raw),plain=viewFor(makePanelFixture());
  const layout=r.panelLayout(view.panelState.feed,{tags:new Map()}),before=r.panelLayout(plain.panelState.feed,{tags:new Map()});
  const id=view.panelState.feed.spaces[0].agents[0].id,row=layout.cards[0].rows.find(item=>item.agent?.id===id);
- const nextRow=layout.cards[0].rows[1];
- assert.equal(row.height,r.PANEL_GEOMETRY.row+r.PANEL_GEOMETRY.reason);
- assert.equal(layout.cards[0].height,before.cards[0].height+r.PANEL_GEOMETRY.reason);
- assert.equal(layout.anchors.get(id).y,row.y+r.PANEL_GEOMETRY.row/2,'anchor stays on the title line');
- assert.equal(nextRow.y,row.y+row.height,'following row shifts down by exact reason height');
- assert.equal(layout.anchors.get(nextRow.agent.id).y,nextRow.y+r.PANEL_GEOMETRY.row/2,'following anchor stays aligned');
+ assert.equal(layout.cards[0].height,before.cards[0].height);
+ assert.equal(layout.anchors.get(id).y,row.y+r.PANEL_GEOMETRY.row/2);
  r.renderPanelTracking(view,t,r.cx);
  const wake=r.timers.at(-1).ms;assert(wake>25000&&wake<=30600,`wakes at the next minute boundary, got ${wake}`);
 });
 
-test('a cleanup row shows its short label in the stage slot beside the glyph and its reason line when present',async()=>{
+test('a cleanup row shows its short label in the stage slot, one line high, beside the glyph',async()=>{
  const cleanup={idle_since:'2026-11-09T04:42:00Z',limit_s:1800,due_at:'2026-11-09T05:12:00Z'};
  const cases=[
-  [{status:'done',stage:5,state:'cleanup_wait',cleanup,keep_reason:'30분 쉬면 정리'},'정리 대기 12분',t.muted,38],
-  [{status:'idle',stage:2,state:'cleanup_wait',cleanup},'정리 대기 12분',t.muted,38],
-  [{status:'idle',stage:5,state:'closing',closing:{step:1,blocked_reason:''}},'보관 중',t.ansi6,38],
-  [{status:'idle',stage:5,state:'closing',closing:{step:2,blocked_reason:''}},'닫는 중',t.ansi6,38],
-  [{status:'done',stage:5,state:'closed',closing:{step:4,blocked_reason:''}},'닫힘',t.dim,24],
+  [{status:'done',stage:5,state:'cleanup_wait',cleanup,keep_reason:'30분 쉬면 정리'},'정리 대기 12분',t.muted],
+  [{status:'idle',stage:2,state:'cleanup_wait',cleanup},'정리 대기 12분',t.muted],
+  [{status:'idle',stage:5,state:'closing',closing:{step:1,blocked_reason:''}},'보관 중',t.ansi6],
+  [{status:'idle',stage:5,state:'closing',closing:{step:2,blocked_reason:''}},'닫는 중',t.ansi6],
+  [{status:'done',stage:5,state:'closed',closing:{step:4,blocked_reason:''}},'닫힘',t.dim],
  ];
- for(const [fields,label,tone,expectedHeight] of cases){
+ for(const [fields,label,tone] of cases){
   const {agent,row}=await stateRow(fields);
   const chip=byId(row,`panel-cleanup-${agent.id}`);
   assert(chip,label);assert.deepEqual(words(chip),[label]);
@@ -696,7 +687,7 @@ test('a cleanup row shows its short label in the stage slot beside the glyph and
   assert.equal(all(row).filter(n=>call(n,'id')?.[1]?.startsWith(`panel-stage-${agent.id}-`)).length,0,'the label replaces the segments');
   const slot=all(row).find(n=>n.nodes?.includes(chip));
   assert.equal(call(slot,'w')[1],64);assert.equal(call(slot,'h')[1],18);
-  assert.equal(call(row,'h')[1],expectedHeight,label);
+  assert.equal(call(row,'h')[1],24,'one line');
   assert(byId(row,`panel-status-${agent.id}`),'the glyph stays');
  }
 });
@@ -722,7 +713,7 @@ test('the cleanup label counts down on the row wake: a new minute gives new text
  assert.deepEqual(words(byId(done.row,`panel-cleanup-${done.agent.id}`)),['정리 대기']);
 });
 
-test('producer wait categories stay readable alongside the reason line even when native status is done',async()=>{
+test('producer wait categories remain readable in a 24px row even when native status is done',async()=>{
  for(const [wait_kind,label] of [
   ['review_pending','검수 대기'],['report_delivery','보고전달대기'],['acceptance','수락 대기'],
   ['input','입력 확인'],['identity','신원 확인'],['cleanup','정리 확인'],
@@ -732,8 +723,8 @@ test('producer wait categories stay readable alongside the reason line even when
   const keep_reason='Producer detail retained in the tooltip';
   const {agent,row}=await stateRow({status:'done',stage:5,state:'idle',keep_reason,wait_kind});
   assert.deepEqual(words(byId(row,`panel-wait-${agent.id}`)),[label]);
-  assert.equal(call(row,'h')[1],38);
-  assert(words(byId(row,`panel-reason-${agent.id}`))[0].includes(keep_reason));
+  assert.equal(call(row,'h')[1],24);
+  assert.equal(byId(row,`panel-reason-${agent.id}`),undefined);
   assert(call(row,'tooltip')[1].includes(keep_reason));
   assert.equal(all(row).filter(n=>call(n,'w')?.[1]===64&&call(n,'h')?.[1]===18).length,1);
  }

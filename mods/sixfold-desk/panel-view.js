@@ -14,7 +14,7 @@ const STATUS_LABEL={working:'작업 중',idle:'쉬는 중',blocked:'막힘',done
 // The fourth slot is the step into the repository (accepted work is merged and pushed there).
 const STAGES=['배분','작업','검수','레포 반영'];
 const CLOSE=['보고 작성','경험·결정 저장','기억함 제안','닫힘'];
-const RIGHT=PANEL_FLOW.gutter, ROW=24, REASON=14;
+const RIGHT=PANEL_FLOW.gutter, ROW=24, REASON=0;
 // The least a row title keeps in a narrow panel when chips share its line.
 export {TITLE_MIN};
 // A row gets the done highlight when a task event (never a message) lands on it.
@@ -24,10 +24,10 @@ const ROW_BLINK_MS=Math.round(PANEL_TIMING.pingMs/2);
 // A flow pulse on a 1px pipe: as wide as the line, this long (px).
 export const LINK_PULSE=5;
 export const PANEL_GEOMETRY=Object.freeze({header:34,meta:20,issue:18,issueGap:6,issueIndent:12,row:ROW,reason:REASON,child:20,border:1,bottom:4,gap:4,padding:7,rightGutter:RIGHT,popoverGap:10});
-// Rows with a keep/cleanup/closing reason reserve a second line; geometry and rendered height agree.
+// Compact rows keep reasons in the tooltip; geometry and rendered height agree.
 // The Slack / work-tool line is drawn, and takes height, only when one is connected.
 export const panelMetaHeight=space=>space.slack||space.work?PANEL_GEOMETRY.meta:0;
-export const agentRowHeight=(agent,child=false)=>child?PANEL_GEOMETRY.child:ROW+(agent?.closing?.blocked_reason||agentHasReason(agent)?REASON:0);
+export const agentRowHeight=(agent,child=false)=>child?PANEL_GEOMETRY.child:ROW;
 // Wake time for the earliest countdown text change among the feed's rows.
 export function panelReasonWake(feed,now){
   let at=null;
@@ -263,9 +263,7 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
   const roleTone=agent.profession?.id==='clo'||agent.role_view?.kind==='clo'?(t.ansi6||t.accent):agent.coordinator?t.accent:agent.role==='review'?t.ansi5:agent.role==='integrate'?t.ansi6:null;
   const heldTip=others.length?`맡은 이슈 ${others.length+1}개\n지금: ${agent.own_issue||agent.issue||'이슈 미확인'}\n${others.join(', ')}`:'';
   const tagTip=[profession&&`직무 ${profession}`,!profession&&group&&`역할군 ${group}`,agent.coordinator&&'리드 칸 · 이슈에 묶이지 않음',role&&`역할 ${role}`,heldTip].filter(Boolean).join('\n');
-  const hasReason=!child&&Boolean(reasonLine);
-  const rowHeight=agentRowHeight(agent,child);
-  const line=h_flex().id(`panel-agent-content-${agent.id}`).w_full().min_w(0).when(hasReason,e=>e.h(ROW).flex_none()).gap(5).items_center().opacity(ghost?0:1)
+  const line=h_flex().id(`panel-agent-content-${agent.id}`).w_full().min_w(0).gap(5).items_center().opacity(ghost?0:1)
     .when(born&&motion,e=>e.transition('opacity',{duration:180,easing:'ease-out'}));
   const parked=agentParked(agent);
   const reopenId=parked&&agent.parked?.reopenable!==false?agent.parked?.reopen_id||null:null;
@@ -273,8 +271,7 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
   const knowledge=agent.knowledge?.count>0?agent.knowledge:null;
   const knowledgeTip=knowledge?`지식 ${knowledge.count}건 실림`:'';
   const dimmed=!parked&&(rowState?rowState==='closed':status==='done');
-  const row=(hasReason?v_flex():h_flex()).id(`panel-agent-${agent.id}`).relative().h(rowHeight).flex_none().pl(child?30+(depth-1)*16:7).pr(7)
-    .when(!hasReason,e=>e.gap(5).items_center()).rounded(3)
+  const row=h_flex().id(`panel-agent-${agent.id}`).relative().h(child?PANEL_GEOMETRY.child:ROW).flex_none().pl(child?30+(depth-1)*16:7).pr(7).gap(5).items_center().rounded(3)
     .opacity(parked?0.72:dimmed||agent.report_missing?0.52:1)
     .when(born,e=>e.border(1).border_dashed().border_color(color))
     .when(parked&&!born,e=>e.border(1).border_dashed().border_color(t.border))
@@ -322,8 +319,6 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
     .tooltip(remembered?`${remembered.state==='pending'?'기억 저장 대기':remembered.state==='saved'?'기억함에 저장됨':'기억 제안'}${remembered.proposals?` ${remembered.proposals}`:''}`:status)
     .child(detail.statusMark||(remembered?(remembered.state==='pending'?'◌':'◈'):MARK[status])||'?'));
   row.child(line);
-  if(hasReason)row.child(div().id(`panel-reason-${agent.id}`).w_full().min_w(0).h(REASON).pl(18).truncate()
-    .text_size(9).text_color(dimmed?t.dim:t.muted).accessibility_label(reasonLine).child(reasonLine));
   // The arrival ("done") highlight, made to be seen (2026-11-10): an overlay, so
   // the row never shifts, with a 2px border in the foreground (>=8:1 on every
   // sixfold surface), a tint of the event colour and two short blinks within
