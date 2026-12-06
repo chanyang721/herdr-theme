@@ -26,12 +26,20 @@ test('native Antigravity rows keep their machine and defer to an existing naviga
     {...agent,app:'codex',pane:'p4'},
   ]);
   assert.deepEqual(view.spaces[1].agents,[{id:'live:p1',family:'antigravity',title:'My Antigravity',
-    status:'working',stage:0,issue:null,closing:null,nav:{pane_id:'p1',machine:null}}]);
+    status:'working',state:'working',stage:0,issue:null,closing:null,nav:{pane_id:'p1',machine:null}}]);
   assert.equal(view.spaces[0],remote);
   assert.deepEqual(local.agents,[],'native status never alters the input feed');
   assert.equal(mergeLiveAntigravity(feed,native,[]),feed);
   assert.equal(antigravityTitle('t1','worker/t1'),'Antigravity');
+  assert.equal(antigravityTitle('C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','t1'),'Antigravity');
+  assert.equal(antigravityTitle('/bin/zsh','t1'),'Antigravity');
+  assert.equal(antigravityTitle('C ~','t1'),'Antigravity');
   assert.equal(antigravityTitle('My Antigravity','worker/t1'),'My Antigravity');
+  const shellLive=mergeLiveAntigravity(feed,native,[
+    {app:'antigravity',pane:'p2',space:'sp1',title:'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',status:'done'},
+  ]);
+  assert.deepEqual(shellLive.spaces[1].agents,[{id:'live:p2',family:'antigravity',title:'응답 완료',
+    status:'done',state:'unseen_result',stage:0,issue:null,closing:null,nav:{pane_id:'p2',machine:null}}]);
 });
 
 test('computer endpoints stay available when the selected workspace list changes',()=>{

@@ -26,12 +26,28 @@ export function nativeTaskSpace(feed, nativeSpace) {
   return matches.length===1?matches[0]:null;
 }
 
-export const isAntigravity = agent => agent.program?.key==='antigravity' || agent.app==='antigravity';
+export const isAntigravity = agent => Boolean(agent && (
+  agent.program?.key==='antigravity' || agent.app==='antigravity'
+  || agent.status?.app==='antigravity' || agent.agent==='antigravity'));
 export const antigravityIconPath = status => status==='working'
   ? 'mods/sixfold-desk/icons/antigravity.png'
   : 'mods/sixfold-desk/icons/antigravity-gray.png';
-export const antigravityTitle = (title,address) =>
-  !title||title===address||title===address?.split('/').pop()?'Antigravity':title;
+const SHELL_BASENAME = /^-?(?:powershell|pwsh|cmd|zsh|bash|sh|dash|fish|ksh|nu)(?:\.exe)?$/i;
+const DRIVE_TILDE = /^(?:[A-Za-z]:?[\\/]?|~)(?:\s+~)?$/;
+export function isShellTitle(title) {
+  const trimmed = typeof title === 'string' ? title.trim() : '';
+  if (!trimmed) return true;
+  if (DRIVE_TILDE.test(trimmed)) return true;
+  const base = trimmed.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+  return SHELL_BASENAME.test(base);
+}
+export const antigravityTitle = (title,address) => {
+  const trimmed = typeof title === 'string' ? title.trim() : '';
+  return !trimmed||trimmed===address||trimmed===address?.split('/').pop()||isShellTitle(trimmed)
+    ? 'Antigravity' : trimmed;
+};
+const LIVE_AGY_STATE = Object.freeze({working:'working',blocked:'needs_human',done:'unseen_result',idle:'idle'});
+const LIVE_AGY_TITLE = Object.freeze({working:'작업 중',blocked:'확인 필요',done:'응답 완료',idle:'대기 중'});
 
 // Show the native terminal when the task feed has no row for it. A feed row
 // always wins, and a native terminal never inherits a task or another machine.
@@ -53,8 +69,12 @@ export function mergeLiveAntigravity(feed,nativeSpaces,liveAgents){
     seen.add(key);
     ids.add(id);
     const rows=additions.get(space.id)||[];
-    rows.push({id,family:'antigravity',title:antigravityTitle(agent.pane_name||agent.title,agent.address),
-      status:agent.status,stage:0,issue:null,closing:null,nav:{pane_id,machine}});
+    const statusKey=LIVE_AGY_STATE[agent.status]?agent.status:'idle';
+    const rawTitle=agent.pane_name||agent.title;
+    const cleanTitle=antigravityTitle(rawTitle,agent.address);
+    const title=cleanTitle==='Antigravity'?(LIVE_AGY_TITLE[statusKey]||'대기 중'):cleanTitle;
+    rows.push({id,family:'antigravity',title,status:statusKey,
+      state:LIVE_AGY_STATE[statusKey],stage:0,issue:null,closing:null,nav:{pane_id,machine}});
     additions.set(space.id,rows);
   }
   return additions.size

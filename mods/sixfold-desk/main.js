@@ -658,14 +658,16 @@ export default class SixfoldDesk extends View {
     const focusMachine = spaceList.find(s => s.id === focused()?.space)?.machine ?? null;
     if (!home || (onlySpace ? home.id !== onlySpace : (home.machine ?? null) !== focusMachine)) return div();
     const facts = terminals();
-    const p = { ...own, title: facts.find(x => x.address === own.terminal)?.labels?.['sixfold.title'] || own.title };
+    const fact = facts.find(x => x.address === own.terminal);
+    const p = { ...own, title: fact?.labels?.['sixfold.title'] || own.title };
     let index = 0;
     for (const x of list) if (x.tab === p.tab) { index++; if (x.pane === p.pane) break; }
     // Microphone first, where the eye lands: which pane hears you, and why one does not.
     const mic = paneMic(p, facts, shared(MIC_KEY));
     const style = paneHeaderStyle(p, t);
     // Agent icon, model, speed, effort and permission of the pane's confirmed session, after the title.
-    const meta = paneMeta(p.terminal, shared), name = title(p), ask = paneAskButton(p, t, this.lang(), name);
+    const agyPane = isAntigravity(p) || isAntigravity(fact);
+    const meta = paneMeta(p.terminal, shared), name = agyPane ? antigravityTitle(title(p), p.terminal) : title(p), ask = paneAskButton(p, t, this.lang(), name);
     // Task-list progress and running sub-agents of the same confirmed session.
     const work = paneWork(p.terminal, shared);
     // The cat moves for a few seconds after a status change, then holds its pose.
@@ -680,6 +682,7 @@ export default class SixfoldDesk extends View {
       .when(showPaneIndex(this.site), el => el.child(div().flex_none().font_bold().text_color(p.focused ? t.accent : t.dim).child(String(index).padStart(2, '0'))))
       .when(Boolean(mic), el => el.child(paneMicChip(p, t, mic, this.headWidth)))
       .child(h_flex().flex_1().min_w(0).items_center().gap(7)
+        .when(agyPane && !meta, el => el.child(image(antigravityIconPath(p.status)).w(12).h(12).flex_none()))
         .when(showTitle(name, meta), el => el.child(div().min_w(0).truncate().text_color(t.foreground).child(name)))
         .when(Boolean(meta), el => el.child(paneMetaChip(p, t, meta, this.headWidth))))
       // Session usage sits in the middle: title and an equal spacer share the room around it.
