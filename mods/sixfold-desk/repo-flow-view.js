@@ -4,7 +4,7 @@ import {repoFlowModel, repoFlowRows, repoComputerInstalls, REPO_FLOW_GEOMETRY as
 
 const text = (value, color, size = 10) => div().min_w(0).truncate().text_size(size).text_color(color).child(value);
 const stateLabels = {waiting: '대기', running: '진행 중', succeeded: '완료', failed: '실패', offline: '꺼짐', unknown: '없음', none: '없음'};
-const tone = (state, t) => state === 'failed' ? t.error || '#e77777' : state === 'succeeded' ? t.done || '#8fe3b0' : state === 'running' ? t.blocked || '#e9c46a' : t.dim || t.muted;
+const tone = (state, t) => state === 'failed' ? t.error || '#e77777' : state === 'succeeded' ? t.done || '#8fe3b0' : state === 'running' ? t.blocked || '#e9c46a' : state === 'waiting' ? t.muted || t.dim : t.dim || t.muted;
 const stageTip = (name, stage) => [name, stateLabels[stage.state], stage.sha?.slice(0, 7), stage.detail].filter(Boolean).join(' · ');
 
 // Five-row pixel letters keep the three fixed labels crisp without relying

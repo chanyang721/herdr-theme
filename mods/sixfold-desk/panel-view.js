@@ -7,16 +7,16 @@ import {motionEnabled, motionToggled, motionLabel, briefWindow} from './motion.j
 import {groupColors, paletteMode} from './collab-flow.js';
 import {rowDetailParts} from './task-row-details.js';
 import {PACKET_PIXELS, pixelUnitFor, snap, centred, pixelBlock, pixelRoute as drawPixelRoute, pixelRing, pixelArrival, pixelReceipt, ARRIVAL} from './pixel.js';
-import {PANEL_FLOW, panelFlowAnchor, panelMessageAnchors, messageFlowGeometry, computerFlow, antigravityIconPath} from './panel-host.js';
+import {PANEL_FLOW, TITLE_MIN, panelFlowAnchor, panelMessageAnchors, messageFlowGeometry, computerFlow, antigravityIconPath} from './panel-host.js';
 
 const MARK={working:'●',idle:'○',blocked:'!',done:'✓'};
 const STATUS_LABEL={working:'작업 중',idle:'쉬는 중',blocked:'막힘',done:'완료'};
 // The fourth slot is the step into the repository (accepted work is merged and pushed there).
 const STAGES=['배분','작업','검수','레포 반영'];
 const CLOSE=['보고 작성','경험·결정 저장','기억함 제안','닫힘'];
-const RIGHT=PANEL_FLOW.gutter, ROW=24, REASON=0;
+const RIGHT=PANEL_FLOW.gutter, ROW=24, REASON=14;
 // The least a row title keeps in a narrow panel when chips share its line.
-export const TITLE_MIN=28;
+export {TITLE_MIN};
 // A row gets the done highlight when a task event (never a message) lands on it.
 export const rowArrival=(state,id)=>state.packets.some(event=>event.to===id&&event.phase==='ping'&&event.kind!=='message');
 // Two blinks of the arrival row highlight fit in the ping phase.
@@ -24,10 +24,10 @@ const ROW_BLINK_MS=Math.round(PANEL_TIMING.pingMs/2);
 // A flow pulse on a 1px pipe: as wide as the line, this long (px).
 export const LINK_PULSE=5;
 export const PANEL_GEOMETRY=Object.freeze({header:34,meta:20,issue:18,issueGap:6,issueIndent:12,row:ROW,reason:REASON,child:20,border:1,bottom:4,gap:4,padding:7,rightGutter:RIGHT,popoverGap:10});
-// Compact rows keep reasons in the tooltip; geometry and rendered height agree.
+// Rows with a keep/cleanup/closing reason reserve a second line; geometry and rendered height agree.
 // The Slack / work-tool line is drawn, and takes height, only when one is connected.
 export const panelMetaHeight=space=>space.slack||space.work?PANEL_GEOMETRY.meta:0;
-export const agentRowHeight=(agent,child=false)=>child?PANEL_GEOMETRY.child:ROW;
+export const agentRowHeight=(agent,child=false)=>child?PANEL_GEOMETRY.child:ROW+(agent?.closing?.blocked_reason||agentHasReason(agent)?REASON:0);
 // Wake time for the earliest countdown text change among the feed's rows.
 export function panelReasonWake(feed,now){
   let at=null;
@@ -57,20 +57,27 @@ export function panelCounts(feed){
   }
   return counts;
 }
-export function panelHeaderMetrics(space,width=224){
+export function panelHeaderMetrics(space,width=224,{crowded=false}={}){
   const compact=width<420,proposals=space.memory?.proposals||0;
   // Optional split of the proposals: space-scoped memory and role (직군) memory.
   const spaceCount=space.memory?.space||0,roleCount=space.memory?.role||0,total=proposals||spaceCount+roleCount;
   const hasMemory=total>0||space.agents.some(agent=>agent.closing?.step>=3&&agent.closing.memory?.state==='proposed');
   const count=panelCounts({spaces:[space]}).working;
-  const memoryWidth=hasMemory?(compact?(total>9?32:22):spaceCount&&roleCount?96:spaceCount||roleCount?68:64):0;
-  const memoryLabel=compact?`◈${total?` ${total}`:''}`
-    :spaceCount&&roleCount?`공간 ${spaceCount} · 직군 +${roleCount}`:spaceCount?`공간 +${spaceCount}`:roleCount?`직군 +${roleCount}`
+  const hasSplit=Boolean(spaceCount||roleCount);
+  const showSplit=hasSplit&&(!compact||width>=300&&!crowded);
+  const compactWidth=total>=1000?46:total>=100?40:total>9?32:22;
+  const splitWidth=spaceCount&&roleCount
+    ?Math.max(compact?84:96,(compact?64:74)+(String(spaceCount).length+String(roleCount).length)*(compact?5:6))
+    :Math.max(compact?56:68,(compact?40:48)+String(spaceCount||roleCount).length*(compact?5:6));
+  const memoryWidth=hasMemory?(showSplit?splitWidth:compact?compactWidth:64):0;
+  const memoryLabel=showSplit
+    ?(spaceCount&&roleCount?`공간 ${spaceCount} · 직군 +${roleCount}`:spaceCount?`공간 +${spaceCount}`:`직군 +${roleCount}`)
+    :compact?`◈${total?` ${total}`:''}`
     :`기억 제안${total?` ${total}`:''}`;
-  const memoryTooltip=spaceCount||roleCount?['기억 제안',spaceCount&&`공간 ${spaceCount}건`,roleCount&&`직군 ${roleCount}건`].filter(Boolean).join(' · ')
+  const memoryTooltip=hasSplit?['기억 제안',spaceCount&&`공간 ${spaceCount}건`,roleCount&&`직군 ${roleCount}건`].filter(Boolean).join(' · ')
     :`기억 제안${total?` ${total}`:''}`;
-  const memoryTextSize=compact&&total>9?8:9;
-  const countWidth=count>0?(compact?24:32):0;
+  const memoryTextSize=compact&&(showSplit||total>9)?8:9;
+  const countWidth=count>0?(compact?(count>9?28:24):32):0;
   // The flow coordinate origin is the card's right edge. Derive the memory
   // badge centre from the same fixed widths and spacing used by its header.
   const memoryAnchorX=-(PANEL_GEOMETRY.padding+PANEL_GEOMETRY.border+countWidth+(countWidth?PANEL_GEOMETRY.gap:0)+memoryWidth/2);
@@ -256,7 +263,9 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
   const roleTone=agent.profession?.id==='clo'||agent.role_view?.kind==='clo'?(t.ansi6||t.accent):agent.coordinator?t.accent:agent.role==='review'?t.ansi5:agent.role==='integrate'?t.ansi6:null;
   const heldTip=others.length?`맡은 이슈 ${others.length+1}개\n지금: ${agent.own_issue||agent.issue||'이슈 미확인'}\n${others.join(', ')}`:'';
   const tagTip=[profession&&`직무 ${profession}`,!profession&&group&&`역할군 ${group}`,agent.coordinator&&'리드 칸 · 이슈에 묶이지 않음',role&&`역할 ${role}`,heldTip].filter(Boolean).join('\n');
-  const line=h_flex().id(`panel-agent-content-${agent.id}`).w_full().min_w(0).gap(5).items_center().opacity(ghost?0:1)
+  const hasReason=!child&&Boolean(reasonLine);
+  const rowHeight=agentRowHeight(agent,child);
+  const line=h_flex().id(`panel-agent-content-${agent.id}`).w_full().min_w(0).when(hasReason,e=>e.h(ROW).flex_none()).gap(5).items_center().opacity(ghost?0:1)
     .when(born&&motion,e=>e.transition('opacity',{duration:180,easing:'ease-out'}));
   const parked=agentParked(agent);
   const reopenId=parked&&agent.parked?.reopenable!==false?agent.parked?.reopen_id||null:null;
@@ -264,7 +273,8 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
   const knowledge=agent.knowledge?.count>0?agent.knowledge:null;
   const knowledgeTip=knowledge?`지식 ${knowledge.count}건 실림`:'';
   const dimmed=!parked&&(rowState?rowState==='closed':status==='done');
-  const row=h_flex().id(`panel-agent-${agent.id}`).relative().h(child?PANEL_GEOMETRY.child:ROW).flex_none().pl(child?30+(depth-1)*16:7).pr(7).gap(5).items_center().rounded(3)
+  const row=(hasReason?v_flex():h_flex()).id(`panel-agent-${agent.id}`).relative().h(rowHeight).flex_none().pl(child?30+(depth-1)*16:7).pr(7)
+    .when(!hasReason,e=>e.gap(5).items_center()).rounded(3)
     .opacity(parked?0.72:dimmed||agent.report_missing?0.52:1)
     .when(born,e=>e.border(1).border_dashed().border_color(color))
     .when(parked&&!born,e=>e.border(1).border_dashed().border_color(t.border))
@@ -312,6 +322,8 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
     .tooltip(remembered?`${remembered.state==='pending'?'기억 저장 대기':remembered.state==='saved'?'기억함에 저장됨':'기억 제안'}${remembered.proposals?` ${remembered.proposals}`:''}`:status)
     .child(detail.statusMark||(remembered?(remembered.state==='pending'?'◌':'◈'):MARK[status])||'?'));
   row.child(line);
+  if(hasReason)row.child(div().id(`panel-reason-${agent.id}`).w_full().min_w(0).h(REASON).pl(18).truncate()
+    .text_size(9).text_color(dimmed?t.dim:t.muted).accessibility_label(reasonLine).child(reasonLine));
   // The arrival ("done") highlight, made to be seen (2026-11-10): an overlay, so
   // the row never shifts, with a 2px border in the foreground (>=8:1 on every
   // sixfold surface), a tint of the event colour and two short blinks within
@@ -324,24 +336,24 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
 
 export function cardView(view,card,state,color,computerNames,t,motion,rowEntities=null,{bodyOnly=false}={}){
   const {space,groups}=card;
-  const metrics=panelHeaderMetrics(space,view.panelWidth||224);
-  const {compact,memoryWidth,countWidth,count}=metrics;
   const sharing=Boolean(space.share);
   const partners=panelSpacePartners(view.feed||view.panelState?.feed,space.id);
   const localPartner=partners[0],partnerLabel=localPartner?localPartner.name+(partners.length>1?` +${partners.length-1}`:''):'';
+  const metrics=panelHeaderMetrics(space,view.panelWidth||224,{crowded:Boolean(space.role_group||sharing||localPartner)});
+  const {compact,memoryWidth,countWidth,count}=metrics;
   const localTone=paletteMode(t)==='light'?'#56307D':'#c3a6ff';
   const selected=space.native?.active;
   const memory=state.packets.some(event=>event.kind==='memory'&&event.to===space.id&&event.phase==='ping');
   const memoryBadge=metrics.hasMemory?view.memoryBadge?.(space)||null:null;
-  const box=v_flex().id(`panel-space-${space.id}`).relative().flex_none().min_w(0);
+  const box=v_flex().id(`panel-space-${space.id}`).relative().flex_none().min_w(0).overflow_hidden();
   if(!bodyOnly)box.ml(8).mr(RIGHT).mb(10).rounded(6).border(1).border_color(sharing?color:t.border).bg(t.chrome);
-  if(!bodyOnly)box.child(h_flex().h(PANEL_GEOMETRY.header).flex_none().px(7).gap(4).items_center().rounded(5).bg(selected?t.selected:t.surface)
+  if(!bodyOnly)box.child(h_flex().h(PANEL_GEOMETRY.header).min_w(0).overflow_hidden().flex_none().px(7).gap(4).items_center().rounded(5).bg(selected?t.selected:t.surface)
     .border_l(3).border_color(color).when(Boolean(space.native),e=>e.cursor_pointer().on_click(()=>run('space.select',{id:space.native.id})))
     .child(spaceIcon(t.muted)).child(text(space.name,t.foreground,compact?11:12).id(`panel-space-name-${space.id}`).font_bold().flex_1()
-      .min_w(space.role_group?TITLE_MIN:0).tooltip(space.name))
-    // What the whole space is (the producer's role_group): one chip beside the name. The name keeps
+      .min_w(TITLE_MIN).tooltip(space.name))
+    // What the whole space is (the producer's role_group): one shrinkable chip beside the name. The name keeps
     // TITLE_MIN like a row title; a narrow panel caps the chip harder and its tooltip keeps the label.
-    .when(Boolean(space.role_group),e=>e.child(div().id(`panel-space-role-${space.id}`).flex_none().max_w((view.panelWidth||224)<300?40:110).truncate()
+    .when(Boolean(space.role_group),e=>e.child(div().id(`panel-space-role-${space.id}`).min_w(0).max_w((view.panelWidth||224)<300?40:110).truncate()
       .px(4).rounded(3).border(1).border_color(color).text_size(9).text_color(color)
       .tooltip(space.role_group.label).accessibility_label(space.role_group.label).child(space.role_group.label)))
     .when(sharing,e=>e.child(h_flex().id(`panel-partner-${space.id}`).h(18).rounded(9).border(1).border_color(color+'66').bg(color+'26').px(compact?4:7).gap(3).items_center().max_w((view.panelWidth||224)<300?48:95).min_w(0).tooltip(computerNames.get(space.share.computer)||'공유 컴퓨터')
@@ -351,12 +363,12 @@ export function cardView(view,card,state,color,computerNames,t,motion,rowEntitie
       .border(1).border_color(localTone+'5c').bg(localTone+'1f').px(compact?4:7).gap(3).items_center()
       .max_w((view.panelWidth||224)<300?(sharing?32:48):95).min_w(0).tooltip(partners.map(partner=>partner.name).join(', '))
       .child(svg('mods/sixfold-desk/icons/link.svg').size(11).flex_none().text_color(localTone)).child(text(partnerLabel,localTone,10))))
-    .when(metrics.hasMemory,e=>e.child(div().id(`panel-memory-${space.id}`).w(memoryWidth).flex_none().px(compact?1:4).h(16).truncate().rounded(3).bg(memory?color:t.selected)
+    .when(metrics.hasMemory,e=>e.child(h_flex().id(`panel-memory-${space.id}`).w(memoryWidth).flex_none().px(compact?2:4).h(16).items_center().justify_center().rounded(3).bg(memory?color:t.selected)
       .text_color(memory?t.background:t.ansi6||t.accent).text_size(metrics.memoryTextSize).tooltip(metrics.memoryTooltip)
       // The space's own workspace badge (when one opens something) also opens from this count.
       .when(Boolean(memoryBadge),e=>e.cursor_pointer()
         .on_click((_event,cx)=>{cx.stop_propagation();view.activateBadge?.(memoryBadge);}))
-      .child(metrics.memoryLabel)))
+      .child(div().min_w(0).truncate().child(metrics.memoryLabel))))
     .when(count>0,e=>e.child(text(`◌ ${count}`,t.muted,compact?8:10).w(countWidth).flex_none())));
   // One line for both tools: Slack (channel · unread) and the work tool (project name · unread).
   // Linear alerts sit on its chip, which opens the issue search with the alerted issues on top.
@@ -557,8 +569,11 @@ export function panelFlowLayer(feed,layout,state,color,t,motion,width,gutter=nul
     const endpoints=packet.kind==='message'?panelMessageAnchors(feed,layout,packet):[panelFlowAnchor(feed,layout,packet.from),panelFlowAnchor(feed,layout,packet.to)];
     const a=endpoints[0];let b=endpoints[1];
     if(b&&packet.kind==='memory'){
-      const target=feed.spaces.find(space=>space.id===packet.to);
-      if(target)b={...b,x:panelHeaderMetrics(target,width).memoryAnchorX};
+      if(Number.isFinite(b.memoryAnchorX))b={...b,x:b.memoryAnchorX};
+      else{
+        const target=feed.spaces.find(space=>space.id===packet.to);
+        if(target)b={...b,x:panelHeaderMetrics(target,width,{crowded:Boolean(target.role_group||target.share||panelSpacePartners(feed,target.id).length)}).memoryAnchorX};
+      }
     }
     if(a&&b){
       const tone=a.computer===b.computer?(paletteMode(t)==='light'?'#006C77':'#79D1DC'):remoteTone(a,b);

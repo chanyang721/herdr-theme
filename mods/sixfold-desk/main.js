@@ -27,12 +27,13 @@ import { watchAsks, askSection, hasAsks, paneAskButton, initAskPopup, askPopup, 
 import { mountRepoFlow, repoComputerChips, repoFlowHeight } from './repo-flow-view.js';
 import { askFor } from './ask-model.js';
 import { watchReports, reportsSection } from './session-reports.js';
-import {reconcilePanelFeed,panelSpacePartners,repositorySection,repositoryLayout,repositoryFlowLayer,createRepositoryController,projectRepositoryGraph} from './panel-model.js';
+import {reconcilePanelFeed,panelSpacePartners,agentRowState,agentReason,agentParked,repositorySection,repositoryLayout,repositoryFlowLayer,createRepositoryController,projectRepositoryGraph} from './panel-model.js';
 import {panelCounts,panelHeaderMetrics} from './panel-view.js';
+import {SESSION_STATES,sessionStatusGlyph} from './session-status.js';
 import {TASK_FEED_FILE,createTaskFeedSource} from './task-feed-source.js';
 import {issueRequest,saveIssueRequest} from './task-issue-state.js';
 import {createRetainedPanel} from './panel-retained.js';
-import {taskComputerAnchors,taskComputerRecord,hostedTaskLayout,isAntigravity,antigravityTitle,antigravityIconPath} from './panel-host.js';
+import {TITLE_MIN,panelWidthClass,taskComputerAnchors,taskComputerRecord,hostedTaskLayout,isAntigravity,antigravityTitle,antigravityIconPath} from './panel-host.js';
 import {subscribeJsonFile,subscribeFileChanges,fileDelivery,FILE_CHANGED_COMMAND} from './panel-io.js';
 import {watchSidebarFiles} from './sidebar-files.js';
 import {orderSpaceCards,spaceBadges,lineBadges,metaBadges,memoryBadge,activateBadge} from './sidebar-meta.js';
@@ -116,6 +117,80 @@ export function paneHeaderStyle(p, t) {
   };
 }
 
+// Per-pane display states published from the sidebar's task feed so separate
+// pane header views can render the same 7-state glyph and reason without a timer.
+export const PANE_STATUS_KEY = 'sixfold.pane.status';
+const PANE_STATE_EN = Object.freeze({
+  working: 'Working',
+  idle: 'Idle',
+  needs_human: 'Needs you',
+  unseen_result: 'Unread result',
+  cleanup_wait: 'Cleanup wait',
+  closing: 'Closing',
+  closed: 'Closed',
+  parked: 'Archived',
+});
+const qualifiedPane = nav => nav?.machine ? `${nav.machine}/${nav.pane_id}` : nav?.pane_id;
+const paneStateColor = (state, t) => state === 'needs_human' ? t.blocked
+  : state === 'working' ? (t.working || t.foreground)
+  : state === 'unseen_result' ? (t.done || t.ansi2 || t.foreground)
+  : state === 'cleanup_wait' ? (t.ansi5 || t.muted)
+  : state === 'closing' ? (t.ansi6 || t.accent)
+  : state === 'closed' || state === 'parked' ? (t.dim || t.muted)
+  : t.muted;
+
+export function paneStatusSnapshot(feed) {
+  const out = {};
+  for (const space of feed?.spaces ?? []) {
+    for (const agent of space.agents ?? []) {
+      const state = agentRowState(agent);
+      if (!state || !agent.nav?.pane_id) continue;
+      const key = qualifiedPane(agent.nav);
+      const live = !agentParked(agent) && state !== 'closed' && agent.closing?.step !== 4;
+      if (out[key] && !live) continue;
+      out[key] = {
+        state,
+        machine: agent.nav.machine ?? null,
+        keep_reason: agent.keep_reason ?? null,
+        cleanup: agent.cleanup ? { idle_since: agent.cleanup.idle_since, limit_s: agent.cleanup.limit_s, due_at: agent.cleanup.due_at } : null,
+        closing: agent.closing ? { step: agent.closing.step, blocked_reason: agent.closing.blocked_reason || '',
+          ...(agent.closing.memory ? { memory: { state: agent.closing.memory.state, proposals: agent.closing.memory.proposals } } : {}) } : null,
+      };
+    }
+  }
+  return out;
+}
+
+export function paneFeedStatus(p, machine, feed, sharedMap, t, now = Date.now(), lang = 'ko') {
+  const scopeMachine = machine ?? null;
+  let entry = null;
+  if (feed?.spaces) {
+    for (const space of feed.spaces) {
+      for (const agent of space.agents ?? []) {
+        const state = agentRowState(agent);
+        if (!state || !agent.nav?.pane_id) continue;
+        if (qualifiedPane(agent.nav) !== p.pane || (agent.nav.machine ?? null) !== scopeMachine) continue;
+        const live = !agentParked(agent) && state !== 'closed' && agent.closing?.step !== 4;
+        if (!entry || live) { entry = agent; if (live) break; }
+      }
+    }
+  }
+  if (!entry && sharedMap && typeof sharedMap === 'object') {
+    const candidate = sharedMap[p.pane];
+    if (candidate && (candidate.machine ?? null) === scopeMachine && agentRowState(candidate)) entry = candidate;
+  }
+  if (!entry) return null;
+  const state = agentRowState(entry);
+  const spec = state ? SESSION_STATES[state] : null;
+  if (!spec) return null;
+  const label = lang === 'en' ? (PANE_STATE_EN[state] || spec.label) : spec.label;
+  const computed = agentReason(entry, now);
+  const blockedReason = entry.closing?.blocked_reason || '';
+  const reasonText = blockedReason || computed.text;
+  const reasonLine = reasonText ? (reasonText.startsWith(label) || reasonText.startsWith(spec.label) ? reasonText : [label, reasonText].filter(Boolean).join(' · ')) : '';
+  return { state, label, reasonText, reasonLine, nextAt: blockedReason ? null : computed.nextAt, color: paneStateColor(state, t) };
+}
+
 export default class SixfoldDesk extends View {
   init(_props, cx) {
     this.dragSpace = null;
@@ -189,6 +264,8 @@ export default class SixfoldDesk extends View {
       const changed=next.changed||next.status!==this.panelState.status;
       this.panelState=next;
       this.panelTrackingActive=Boolean(next.feed)&&shared('sixfold.panel.enabled')!==false;
+      const paneStatuses=next.feed?paneStatusSnapshot(next.feed):null;
+      if(JSON.stringify(shared(PANE_STATUS_KEY)??null)!==JSON.stringify(paneStatuses))setShared(PANE_STATUS_KEY,paneStatuses);
       this.updateRepoEvents();
       this.syncCardActivity?.();
       if(next.feed&&this.panelRetained){
@@ -666,17 +743,25 @@ export default class SixfoldDesk extends View {
     for (const x of list) if (x.tab === p.tab) { index++; if (x.pane === p.pane) break; }
     // Microphone first, where the eye lands: which pane hears you, and why one does not.
     const mic = paneMic(p, facts, shared(MIC_KEY));
-    const style = paneHeaderStyle(p, t);
+    const now = Date.now();
+    const feedStatus = paneFeedStatus(p, home.machine ?? null, this.panelState?.feed, shared(PANE_STATUS_KEY), t, now, this.lang());
+    const style = paneHeaderStyle(feedStatus?.state === 'needs_human' ? { ...p, status: 'blocked' } : p, t);
     // Agent icon, model, speed, effort and permission of the pane's confirmed session, after the title.
     const agyPane = isAntigravity(p) || isAntigravity(fact);
     const meta = paneMeta(p.terminal, shared), name = agyPane ? antigravityTitle(title(p), p.terminal) : title(p), ask = paneAskButton(p, t, this.lang(), name);
     // Task-list progress and running sub-agents of the same confirmed session.
     const work = paneWork(p.terminal, shared);
-    // The cat moves for a few seconds after a status change, then holds its pose.
+    // The cat or state glyph moves for a few seconds after a status change, then holds its pose.
     this.paneBrief ??= briefWindow();
-    const animate = this.paneBrief.active(p.pane, p.status) && motionEnabled(shared) && window()?.visible !== false;
-    wakeAtBriefEnd(this, animate ? this.paneBrief.nextAt() : null, cx);
-    return div().size_full().bg(style.base).child(h_flex().id(`sixfold-head-${p.pane}`).size_full().items_center().gap(7).px(9)
+    const visible = window()?.visible !== false;
+    const animate = this.paneBrief.active(p.pane, feedStatus ? feedStatus.state : p.status) && motionEnabled(shared) && visible;
+    const briefAt = animate ? this.paneBrief.nextAt() : null;
+    const reasonAt = visible && feedStatus?.nextAt && feedStatus.nextAt > now ? feedStatus.nextAt : null;
+    const wakeAt = briefAt !== null && reasonAt !== null ? Math.min(briefAt, reasonAt) : briefAt ?? reasonAt;
+    wakeAtBriefEnd(this, wakeAt, cx);
+    // Bound animated WebP playback strictly to the brief window so GPUI stops redrawing once settled.
+    const glyphMotion = animate;
+    return div().size_full().bg(style.base).child(h_flex().id(`sixfold-head-${p.pane}`).size_full().min_w(0).overflow_hidden().items_center().gap(7).px(9)
       .bg(style.background).text_size(11.5)
       .border(1).border_color(style.border)
       .on_size_change((size, cx) => { const width = size.width / (settings().zoom || 1); if (Math.abs((this.headWidth || 0) - width) > 8) { this.headWidth = width; cx.notify(); } })
@@ -693,9 +778,17 @@ export default class SixfoldDesk extends View {
       .when(Boolean(work), el => el.child(paneWorkChip(p, t, work, this.headWidth)))
       // A waiting question/permission opens here, over its own pane, on click only.
       .when(Boolean(ask), el => el.child(ask))
-      // The cat is the status, so it stands beside the status badge.
-      .child(panePet(p,t,shared,style,{animate}))
-      .child(this.badge(p.status, p.status ? w[p.status] : '', t, 11, ['working', 'blocked'].includes(p.status) ? t.foreground : null)));
+      // When a 7-state feed entry matches this pane, place the reason before the glyph and status label.
+      .when(Boolean(feedStatus), el => el
+        .when(Boolean(feedStatus.reasonLine) && (this.headWidth == null || this.headWidth >= 320), e => e.child(div().id(`pane-reason-${p.pane}`).min_w(0).max_w(260).truncate()
+          .text_size(10.5).text_color(t.muted).tooltip(feedStatus.reasonLine).accessibility_label(feedStatus.reasonLine).child(feedStatus.reasonLine)))
+        .child(h_flex().id(`pane-status-${p.pane}`).flex_none().items_center().gap(5).tooltip(feedStatus.reasonLine || feedStatus.label)
+          .child(sessionStatusGlyph({ state: feedStatus.state, reason: feedStatus.reasonText }, t, { id: `pane-${p.pane}`, size: 12, motion: glyphMotion, visible }))
+          .child(div().flex_none().text_size(11).text_color(feedStatus.color).when(feedStatus.state === 'needs_human', label => label.font_semibold()).child(feedStatus.label))))
+      // The cat is the status fallback when no 7-state feed entry matches this pane.
+      .when(!feedStatus, el => el
+        .child(panePet(p,t,shared,style,{animate}))
+        .child(this.badge(p.status, p.status ? w[p.status] : '', t, 11, ['working', 'blocked'].includes(p.status) ? t.foreground : null))));
   }
 
   render(cx) {
@@ -1002,7 +1095,8 @@ export default class SixfoldDesk extends View {
         for(const p of members){
           const agent=task.agents.find(agent=>agent.nav?.pane_id===String(p.pane).split('/').pop()&&agent.nav.machine===(s.machine??null));
           const row=card.rows.find(row=>row.kind==='agent'&&row.agent.id===agent?.id);
-          if(row)positions[p.terminal]=offset+row.y-card.top+6+extraHeight(s)+alertRowHeight(s)+row.height/2;
+          const anchor=taskPanel?.layout?.anchors.get(agent?.id);
+          if(row)positions[p.terminal]=offset+(Number.isFinite(anchor?.y)?anchor.y:row.y+row.height/2)-card.top+6+extraHeight(s)+alertRowHeight(s);
         }
         offset+=(this.boxSizes?.[s.id]?.h||card.height+9+extraHeight(s)+alertRowHeight(s))+12;
         continue;
@@ -1046,7 +1140,7 @@ export default class SixfoldDesk extends View {
       const task=taskPanel?.taskFor(s),taskBody=taskPanel?.bodyFor(s);
       const partner=partnersOf(s),mark=spaceLink(s);
       const badgeKey=`${s.machine??''}|${String(s.id).split('/').pop()}`;
-      const key=JSON.stringify([s,members,task?.id,Boolean(taskBody),Boolean(task?.slack||task?.work),task?.memory,task?.share,task?.role_group,task?.agents.map(agent=>[agent.id,agent.status,agent.closing]),taskPanel?.names&&[...taskPanel.names],taskPanel?.feed?.links,t,w,motion,partner,mark,comets.comets.get(groupKey(partner?.group.name??mark?.lane.link.name)),
+      const key=JSON.stringify([s,members,task?.id,Boolean(taskBody),Boolean(task?.slack||task?.work),task?.memory,task?.share,task?.role_group,task?.agents.map(agent=>[agent.id,agent.status,agent.closing]),taskPanel?.names&&[...taskPanel.names],taskPanel?.feed?.links,taskPanel?panelWidthClass(taskPanel.panelWidth):0,t,w,motion,partner,mark,comets.comets.get(groupKey(partner?.group.name??mark?.lane.link.name)),
         this.boxSizes?.[s.id],partner?.partners.includes(this.hoverComputer)||false,this.dragSpace,this.overSpace,
         this.workspaceIcons[s.id]||this.workspaceIcons[s.name],workspaceColor(s),workspacePinned(s,this.workspacePins),
         this.fileBadges?.[badgeKey],alertCardSignature(s.name,arrivalMotion),shared('sixfold.workspace.badges')?.[badgeKey],this.projectDocs?.spaces?.[s.id]||this.projectDocs?.spaces?.[s.name],
@@ -1079,21 +1173,26 @@ export default class SixfoldDesk extends View {
         : lit ? div().absolute().top(-1).left(-1).right(-1).bottom(-1).rounded(7).border(2).border_color(collab) : null;
       // The name is text on the header, so its colour is chosen for that header's background.
       const tailColor = collabColor(t, s.active ? t.selected : t.surface);
-      // The hub space is the shared room itself, so its header carries no computer tag.
-      const partnerTail = partner && workspaceIdentity(s,this.site)!=='hub' ? h_flex().id(`sf-partner-${s.id}`).flex_none().max_w(110).min_w(0).gap(3).items_center().text_size(12).font_normal().text_color(tailColor)
-        .tooltip(partnerText)
-        .child(svg(`mods/sixfold-desk/icons/device-${computerKind(this.computers?.machines?.[partner.partners[0]]?.os)}.svg`).size(14).flex_none().text_color(tailColor))
-        .child(div().min_w(0).truncate().child(`${partnerNames[0]}${partnerNames.length > 1 ? ` +${partnerNames.length - 1}` : ''}`)) : null;
-      const metrics=task?panelHeaderMetrics(task,taskPanel.panelWidth):null;
       const feedPartner=task?.share?taskPanel.feed.computers.find(computer=>computer.id===task.share.computer):null;
       const feedTone=feedPartner?taskPanel.color(`computer:${feedPartner.id}`):null;
       const localPartners=task?panelSpacePartners(taskPanel.feed,task.id):[];
       const localPartner=localPartners[0];
-      const chip=(id,label,tone,icon)=>h_flex().id(id).h(18).max_w(94).min_w(0).flex_none().px(5).gap(3).items_center().rounded(9)
+      const hasPartnerTail = Boolean(partner && workspaceIdentity(s,this.site)!=='hub');
+      const chipCount = (task?.role_group ? 1 : 0) + (feedPartner || hasPartnerTail ? 1 : 0) + (localPartner ? 1 : 0);
+      const cardWidth = taskPanel?.panelWidth || 320;
+      const chipMax = cardWidth < 380 ? (chipCount >= 2 ? 48 : 72) : 94;
+      const roleMax = cardWidth < 380 ? (chipCount >= 2 ? 52 : 76) : 110;
+      // The hub space is the shared room itself, so its header carries no computer tag.
+      const partnerTail = hasPartnerTail ? h_flex().id(`sf-partner-${s.id}`).max_w(chipMax).min_w(0).gap(3).items_center().text_size(12).font_normal().text_color(tailColor)
+        .tooltip(partnerText)
+        .child(svg(`mods/sixfold-desk/icons/device-${computerKind(this.computers?.machines?.[partner.partners[0]]?.os)}.svg`).size(14).flex_none().text_color(tailColor))
+        .child(div().min_w(0).truncate().child(`${partnerNames[0]}${partnerNames.length > 1 ? ` +${partnerNames.length - 1}` : ''}`)) : null;
+      const metrics=task?panelHeaderMetrics(task,taskPanel.panelWidth,{crowded:chipCount>0}):null;
+      const chip=(id,label,tone,icon)=>h_flex().id(id).h(18).max_w(chipMax).min_w(0).px(5).gap(3).items_center().rounded(9)
         .bg(tone+'1F').border(1).border_color(tone+'5C').text_color(tone).text_size(10).font_normal().tooltip(label)
         .child(svg(`mods/sixfold-desk/icons/${icon}.svg`).size(11).flex_none())
         .child(div().min_w(0).truncate().child(label));
-      return v_flex().id(`sf-space-${s.id}`).relative().ml(7).mr(LINK_MARGIN).mb(12).gap(2).flex_none().rounded(6).border(1).border_color(feedTone|| (workspacePinned(s,this.workspacePins)?t.accent:t.border))
+      return v_flex().id(`sf-space-${s.id}`).relative().min_w(0).ml(7).mr(LINK_MARGIN).mb(12).flex_none().rounded(6).border(1).border_color(feedTone|| (workspacePinned(s,this.workspacePins)?t.accent:t.border))
       .when(lit,e=>e.bg(collab+'1A')).when(Boolean(feedTone),e=>e.bg(feedTone+'1A'))
       // ⑩ The box's size, for the flow drawn along its border.
       .on_size_change((size,cx)=>{const zoom=settings().zoom||1,w=size.width/zoom,h=size.height/zoom,prev=this.boxSizes?.[s.id];if(!prev||Math.abs(prev.w-w)>0.5||Math.abs(prev.h-h)>0.5){this.boxSizes={...this.boxSizes,[s.id]:{w,h}};this.invalidateSidebar?this.invalidateSidebar():cx.notify();}})
@@ -1113,7 +1212,8 @@ export default class SixfoldDesk extends View {
         } else if(source.id===s.id)run('space.select',{id:s.id});
         cx.stop_propagation();this.invalidateSidebar?this.invalidateSidebar():cx.notify();
       })
-      .child(h_flex().h(36).flex_none().pl(6).pr(8).items_center().gap(4).rounded(5).border_l(3).border_color(workspaceColor(s)).bg(s.active?t.selected:t.surface).text_size(12).font_bold()
+      .child(v_flex().id(`sf-space-clip-${s.id}`).w_full().min_w(0).gap(2).overflow_hidden()
+      .child(h_flex().id(`sf-space-head-${s.id}`).h(36).min_w(0).overflow_hidden().flex_none().pl(6).pr(8).items_center().gap(4).rounded(5).border_l(3).border_color(workspaceColor(s)).bg(s.active?t.selected:t.surface).text_size(12).font_bold()
         .when(this.dragSpace===s.id && this.overSpace!==s.id,e=>e.opacity(0.5))
         .when(this.dragSpace && this.overSpace===s.id && this.dragSpace!==s.id,e=>e.border(1).border_color(t.accent))
         .tooltip(`${sharing ? `${sharing.map(m => this.computerLabel(m)).join(', ')}${this.lang()==='ko' ? '과 협업 중' : ': worked on together now'} · ${collabNote}\n` : partner ? `${partnerText}\n` : ''}${this.lang()==='ko'?'드래그하여 순서 변경':'Drag to reorder'}`)
@@ -1127,8 +1227,8 @@ export default class SixfoldDesk extends View {
         .when(workspacePinned(s,this.workspacePins),e=>e.child(div().id(`sf-pinned-${s.id}`).w(14).flex_none()
           .tooltip(this.lang()==='ko'?'고정 워크스페이스 · workspace-pins.local.json':'Pinned workspace · workspace-pins.local.json')
           .child(svg('mods/sixfold-desk/icons/pin.svg').size(12).text_color(t.accent))))
-        .child(div().flex_1().min_w(0).truncate().text_color(s.active?t.foreground:t.muted).tooltip(s.name).child(s.name))
-        .when(Boolean(task?.role_group),e=>e.child(div().id(`sf-space-role-${s.id}`).flex_none().max_w(110).truncate()
+        .child(div().id(`sf-space-name-${s.id}`).flex_1().min_w(TITLE_MIN).truncate().text_color(s.active?t.foreground:t.muted).tooltip(s.name).child(s.name))
+        .when(Boolean(task?.role_group),e=>e.child(div().id(`sf-space-role-${s.id}`).min_w(0).max_w(roleMax).truncate()
           .px(4).rounded(3).border(1).border_color(t.accent).text_size(9).font_normal().text_color(t.accent)
           .tooltip(task.role_group.label).accessibility_label(task.role_group.label).child(task.role_group.label)))
         .when(Boolean(feedPartner),e=>e.child(chip(`sf-task-partner-${s.id}`,feedPartner.name,feedTone,'device-computer')))
@@ -1136,17 +1236,19 @@ export default class SixfoldDesk extends View {
         .when(Boolean(localPartner),e=>e.child(chip(`sf-local-partner-${s.id}`,localPartner.name+(localPartners.length>1?` +${localPartners.length-1}`:''),paletteMode(t)==='light'?'#56307D':'#c3a6ff','link')))
         .when(Boolean(metrics?.hasMemory),e=>{
           const memBadge=memoryBadge(this)(task);
-          return e.child(div().id(`sf-task-memory-${s.id}`).w(metrics.memoryWidth).flex_none().px(metrics.compact?1:4).h(16).rounded(3).bg(t.selected)
-            .text_size(metrics.memoryTextSize).text_color(t.ansi6||t.accent).truncate().tooltip(metrics.memoryTooltip)
+          return e.child(h_flex().id(`sf-task-memory-${s.id}`).w(metrics.memoryWidth).flex_none().px(metrics.compact?2:4).h(16).items_center().justify_center().rounded(3).bg(t.selected)
+            .text_size(metrics.memoryTextSize).text_color(t.ansi6||t.accent).tooltip(metrics.memoryTooltip)
             .when(Boolean(memBadge),el=>el.cursor_pointer()
               .on_mouse_down('left',(_ev,cx)=>cx.stop_propagation())
               .on_click((_ev,cx)=>{cx.stop_propagation();activateBadge(memBadge);}))
-            .child(metrics.memoryLabel));
+            .child(div().min_w(0).truncate().child(metrics.memoryLabel)));
         })
-        .when(Boolean(metrics?.count),e=>e.child(div().w(metrics.countWidth).flex_none().text_size(10).text_color(t.muted).child(`◌ ${metrics.count}`)))
-        .when(!lineBadges(spaceBadges(this,s)),e=>e.child(workspaceBadges(this,s,t)))
-        .when(!metrics,e=>e.child(div().text_size(10).text_color(t.muted).child(String(members.length))))
-        .child(docsButton(s)))
+        .child(h_flex().id(`sf-header-tail-${s.id}`).flex_none().gap(4).items_center()
+          .on_size_change((size,cx)=>{const w=size.width/(settings().zoom||1),prev=this.headerTailWidths?.[s.id];if(prev===undefined||Math.abs(prev-w)>0.5){this.headerTailWidths={...this.headerTailWidths,[s.id]:w};this.invalidateSidebar?this.invalidateSidebar():cx.notify();}})
+          .when(Boolean(metrics?.count),e=>e.child(div().w(metrics.countWidth).flex_none().text_size(metrics.compact?9:10).text_color(t.muted).child(`◌ ${metrics.count}`)))
+          .when(spaceBadges(this,s).length>0&&!lineBadges(spaceBadges(this,s)),e=>e.child(workspaceBadges(this,s,t)))
+          .when(!metrics,e=>e.child(div().text_size(10).text_color(t.muted).child(String(members.length))))
+          .child(docsButton(s))))
       .when(extraHeight(s)>0,e=>e.child(h_flex().id(`sf-space-extras-${s.id}`).h(18).flex_none().px(7).gap(4).items_center().min_w(0)
         .child(workspaceBadges(this,s,t))
       ))
@@ -1189,15 +1291,29 @@ export default class SixfoldDesk extends View {
               .child(div().truncate().text_size(9).text_color(t.dim).child(`${s.name} / ${title(p)} · ${node.label||''}`)))
             .child(div().text_size(9).text_color(t.dim).child(workflowStatus(node,this.lang()))))));
 
-      })).when(Boolean(outline),e=>e.child(outline))
+      }))).when(Boolean(outline),e=>e.child(outline))
       // ⑩ While worked on together now (and motion is on), a flow runs around the border.
       .when(Boolean(flowView),e=>e.child(flowView)).when(Boolean(markView),e=>e.child(markView));};
       return this.classicCards?this.classicCards.card(s.id,key,build):build();
     });
     this.classicCards?.end();
+    const hostedHeaderMemoryAnchor = (s, task) => {
+      if (!task || !taskPanel) return undefined;
+      const partner = partnersOf(s);
+      const hasPartnerTail = Boolean(partner && workspaceIdentity(s, this.site) !== 'hub');
+      const hasFeedPartner = Boolean(task.share && taskPanel.feed.computers.some(computer => computer.id === task.share.computer));
+      const hasLocalPartner = panelSpacePartners(taskPanel.feed, task.id).length > 0;
+      const crowded = Boolean(task.role_group || hasFeedPartner || hasPartnerTail || hasLocalPartner);
+      const metrics = panelHeaderMetrics(task, taskPanel.panelWidth, { crowded });
+      if (!metrics.hasMemory) return undefined;
+      const measuredTail = this.headerTailWidths?.[s.id];
+      if (Number.isFinite(measuredTail)) return -(9 + measuredTail + 4 + metrics.memoryWidth / 2);
+      const fallbackTail = 18 + (metrics.count > 0 ? metrics.countWidth + 4 : 0);
+      return -(9 + fallbackTail + 4 + metrics.memoryWidth / 2);
+    };
     const taskEntries=groups.map(({s,members})=>{
       const task=taskPanel?.taskFor(s),card=taskPanel?.layout?.cards.find(card=>card.space.id===task?.id);
-      return {task,alertHeight:extraHeight(s)+alertRowHeight(s),height:this.boxSizes?.[s.id]?.h||
+      return {task,alertHeight:extraHeight(s)+alertRowHeight(s),memoryAnchorX:hostedHeaderMemoryAnchor(s,task),height:this.boxSizes?.[s.id]?.h||
         (card?card.height+9:(members.length*30+40))+extraHeight(s)+alertRowHeight(s)};
     });
     // With stage data the repositories are REPOS right under COMPUTERS (PUSH · CI · CD); an observation
@@ -1252,14 +1368,25 @@ export default class SixfoldDesk extends View {
       .on_mouse_up('left',(_e,cx)=>{
         if(this.dragSpace){this.dragSpace=null;this.overSpace=null;cx.notify();}
       })
-      .child(v_flex().h(58).flex_none()
-        .child(h_flex().h(30).flex_none().pl(window()?.platform==='macos'?76:12).pr(8).items_center().gap(4)
-          .child(div().flex_1().min_w(0).truncate().font_bold().text_size(14).child('Herdr Theme'))
-          .child(this.button('sf-language',w.language,()=>run('sixfold-desk.language'),t)))
-        .child(h_flex().h(24).flex_none().px(8).items_center().gap(4)
-          .when(Boolean(this.panelState?.feed),e=>e.child(this.button('sf-tracking',taskPanel?'작업 켜짐':'작업',()=>setShared('sixfold.panel.enabled',!this.panelTrackingActive),t)))
-          .child(this.button('sf-motion',motionLabel(motion),()=>setShared('sixfold.motion',motionToggled(shared)),t))))
-      .child(h_flex().px(12).py(11).gap(16).flex_none().justify_center().font_bold().children(['blocked','done','working'].map(s => this.badge(s,String(total[s]),t,14))))
+      .child(v_flex().id('sf-top-chrome').h(52).flex_none().border_b(1).border_color(t.border)
+        .child(h_flex().h(30).flex_none().pl(window()?.platform==='macos'?76:12).pr(10).items_center().gap(6)
+          .child(div().flex_1().min_w(0).truncate().font_bold().text_size(14).child('Herdr'))
+          .child(h_flex().id('sf-header-counts').flex_none().gap(10).items_center().font_bold()
+            .children(['blocked','done','working'].map(s => this.badge(s,String(total[s]),t,12)))))
+        .child(h_flex().h(20).flex_none().pl(10).pr(8).items_center().gap(4)
+          .when(Boolean(this.panelState?.feed),e=>e.child(div().id('sf-tracking').px(5).py(1).rounded(4).text_size(10).text_color(taskPanel?t.muted:t.dim)
+            .cursor_pointer().hover(s=>s.bg(t.hover).text_color(t.foreground))
+            .on_click(()=>setShared('sixfold.panel.enabled',!this.panelTrackingActive))
+            .child(this.lang()==='ko'?(taskPanel?'작업 켜짐':'작업'):(taskPanel?'Tasks on':'Tasks'))))
+          .child(div().id('sf-motion').px(5).py(1).rounded(4).text_size(10).text_color(t.dim)
+            .cursor_pointer().hover(s=>s.bg(t.hover).text_color(t.foreground))
+            .on_click(()=>setShared('sixfold.motion',motionToggled(shared)))
+            .child(motionLabel(motion)))
+          .child(div().flex_1())
+          .child(div().id('sf-language').px(5).py(1).rounded(4).text_size(10).text_color(t.dim)
+            .cursor_pointer().hover(s=>s.bg(t.hover).text_color(t.foreground))
+            .on_click(()=>run('sixfold-desk.language'))
+            .child(w.language))))
       .child(v_flex().id('sf-scroll').flex_1().min_h(0).overflow_y_scroll()
         .child(computerSection)
         .child(v_flex().relative().flex_none().pl(7).pr(LINK_MARGIN).pb(6).gap(3).children(computerRows)

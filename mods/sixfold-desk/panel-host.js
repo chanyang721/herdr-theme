@@ -2,6 +2,8 @@
 // Lane offsets are from the card edge. Since the pixel-art pipes (1px lines, 3x3
 // blocks, 2026-11-10) the lanes sit 4px apart in a 48px gutter, not 72px.
 export const PANEL_FLOW=Object.freeze({gutter:48,right:8,width:40,message:12,messageNext:16,collaboration:22,computer:28,endpoint:0});
+// The least a title keeps in a narrow panel when chips share its line.
+export const TITLE_MIN=28;
 
 // Only filtered remote endpoints project to their explicitly identified
 // computer. Hidden local rows must not acquire an invented route.
@@ -95,7 +97,7 @@ export function hostedTaskLayout(layout, entries, computerAnchors=[]) {
       const delta=y+header-(card.top+35);
       const next={...card,top:y,rows:card.rows.map(row=>({...row,y:row.y+delta}))};
       cards.push(next);
-      anchors.set(card.space.id,{...layout.anchors.get(card.space.id),y:y+18});
+      anchors.set(card.space.id,{...layout.anchors.get(card.space.id),y:y+18,...(Number.isFinite(entry.memoryAnchorX)?{memoryAnchorX:entry.memoryAnchorX}:{})});
       // Shift each route anchor with its row. panelLayout already placed it
       // on the title line, which is not the middle of a two-line reason row.
       for(const row of next.rows)if(row.kind==='agent'){

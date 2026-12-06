@@ -177,3 +177,11 @@ test('computer chips distinguish installed, running, and offline; never fabricat
   assert(find(off, 'repo-flow-install-theme-pc-c').calls.some(call => call[0] === 'border_dashed'));
   assert.equal(repoComputerChips(fixture(), 'unobserved', t), null);
 });
+
+test('waiting CD stage cells use muted contrast rather than dim while offline stays dim', () => {
+  const waitingCell = repoStageCell('CD', {state: 'waiting', sha: '', detail: ''}, t, {id: 'wait-cd', width: G.cd});
+  assert.equal(value(waitingCell, 'border_color'), t.muted);
+  assert(walk(waitingCell).some(node => value(node, 'bg') === t.muted), 'pixel letters use readable muted contrast');
+  const offlineCell = repoStageCell('CD', {state: 'offline', sha: '', detail: ''}, t, {id: 'off-cd', width: G.cd});
+  assert.equal(value(offlineCell, 'border_color'), t.dim);
+});

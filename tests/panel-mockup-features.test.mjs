@@ -187,6 +187,17 @@ test('memory badge metrics: split labels, widths and tooltips; old feeds keep th
   assert.deepEqual([m.memoryLabel, m.memoryWidth, m.memoryTextSize], ['◈ 5', 22, 9]);
   m = panelHeaderMetrics(space({ proposals: 12, space: 4, role: 8 }), narrow);
   assert.deepEqual([m.memoryLabel, m.memoryWidth, m.memoryTextSize], ['◈ 12', 32, 8]);
+  // Three- and four-digit counts expand so digits never clip; 320px shows split counts when uncrowded.
+  m = panelHeaderMetrics(space({ proposals: 125 }), 320);
+  assert.deepEqual([m.memoryLabel, m.memoryWidth, m.memoryTextSize], ['◈ 125', 40, 8]);
+  m = panelHeaderMetrics(space({ proposals: 387 }), 224);
+  assert.deepEqual([m.memoryLabel, m.memoryWidth, m.memoryTextSize], ['◈ 387', 40, 8]);
+  m = panelHeaderMetrics(space({ proposals: 1200 }), 320);
+  assert.deepEqual([m.memoryLabel, m.memoryWidth, m.memoryTextSize], ['◈ 1200', 46, 8]);
+  m = panelHeaderMetrics(space({ proposals: 5, space: 2, role: 3 }), 320);
+  assert.deepEqual([m.memoryLabel, m.memoryWidth, m.memoryTextSize], ['공간 2 · 직군 +3', 84, 8]);
+  m = panelHeaderMetrics(space({ proposals: 5, space: 2, role: 3 }), 320, { crowded: true });
+  assert.deepEqual([m.memoryLabel, m.memoryWidth, m.memoryTextSize], ['◈ 5', 22, 9]);
   m = panelHeaderMetrics(space({ proposals: 0, space: 1, role: 1 }), wide);
   assert.equal(m.hasMemory, true, 'a split without a total still shows');
   assert.equal(panelHeaderMetrics(space({ proposals: 0 }), wide).hasMemory, false);

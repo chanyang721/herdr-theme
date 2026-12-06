@@ -11,6 +11,7 @@ export function parseReports(text) {
   return data.reports.filter(row => {
     if (!row || typeof row.id !== 'string' || !row.id || seen.has(row.id)
       || typeof row.title !== 'string' || !row.title || typeof row.summary !== 'string') return false;
+    if (row.state === 'idle') return false;
     seen.add(row.id); return true;
   }).slice(0, 20).map(row => ({id: row.id, title: row.title, summary: row.summary,
     state: typeof row.state === 'string' ? row.state : '',
@@ -49,8 +50,9 @@ export function watchReports(view, cx) {
   return stop;
 }
 export function reportsSection(view, t) {
+  const rows = (view.sessionReports ?? []).filter(row => row?.state !== 'idle').slice(0, 4);
   return v_flex().id('sf-session-reports').flex_none().px(10).py(8).gap(4).border_t(1).border_color(t.border)
-    .children((view.sessionReports ?? []).slice(0, 4).map((row, index) =>
+    .children(rows.map((row, index) =>
       v_flex().id(`sf-report-${index}`).gap(2).tooltip(`${row.title}\n${row.summary}`)
         .when(Boolean(row.terminal), e => e.cursor_pointer().on_click(() => run('agent.focus', {terminal: row.terminal})))
         .child(div().text_size(10).text_color(t.muted).child(row.title))
