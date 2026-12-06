@@ -1,7 +1,7 @@
 // Sidebar space cards: display order and where a card's badges sit.
 import {shared} from 'herdr';
 import {orderWorkspaceGroups} from './workspace-order.js';
-import {badgesFor,badgeKey,BADGES_KEY,workspaceBadges} from './badges.js';
+import {badgesFor,badgeKey,BADGES_KEY,workspaceBadges,launchBadge,activateBadge} from './badges.js';
 
 export function spaceBadges(view,space){return badgesFor(badgeKey(space.machine??null,space.id),view.fileBadges,shared(BADGES_KEY));}
 // A badge with a state (blocked, working…) belongs on the meta line; a plain
@@ -12,6 +12,10 @@ export const metaBadges=view=>native=>{
   const list=spaceBadges(view,native);
   return lineBadges(list)?{key:list,view:t=>workspaceBadges(view,native,t)}:null;
 };
+// The task card's memory count opens its space's workspace badge (the one that opens a window,
+// else any that opens or runs something), found by the feed space's native target.
+export const memoryBadge=view=>space=>launchBadge(badgesFor(badgeKey(space.nav?.machine??null,space.nav?.space_id??space.id),view.fileBadges,shared(BADGES_KEY)));
+export {activateBadge};
 // Working = a pane working now, or a task agent working that is not being closed.
 export function spaceWorking(members,task){
   return members.some(p=>p.status==='working')||Boolean(task?.agents?.some(agent=>agent.status==='working'&&!agent.closing));

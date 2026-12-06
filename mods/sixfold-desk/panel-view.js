@@ -1,7 +1,7 @@
 import {div, svg, image, PathBuilder} from 'gpui-kit';
 import {h_flex, v_flex} from 'gpui-base';
 import {spaces, panes, shared, setShared, run, settings} from 'herdr';
-import {agentGroups, panelEventStates, panelSpaces, panelSpacePartners, PANEL_TIMING, PANEL_LEGS, agentRowState, agentHasReason, agentReason, agentCleanupLabel, agentWaitLabel, issueRowLabel, ROLE_LABELS, agentOtherIssues} from './panel-model.js';
+import {agentGroups, panelEventStates, panelSpaces, panelSpacePartners, PANEL_TIMING, PANEL_LEGS, agentRowState, agentHasReason, agentReason, agentCleanupLabel, agentWaitLabel, issueRowLabel, ROLE_LABELS, agentOtherIssues, agentParked} from './panel-model.js';
 import {SESSION_STATES, sessionStatusGlyph} from './session-status.js';
 import {motionEnabled, motionToggled, motionLabel, briefWindow} from './motion.js';
 import {groupColors, paletteMode} from './collab-flow.js';
@@ -59,14 +59,22 @@ export function panelCounts(feed){
 }
 export function panelHeaderMetrics(space,width=224){
   const compact=width<420,proposals=space.memory?.proposals||0;
-  const hasMemory=proposals>0||space.agents.some(agent=>agent.closing?.step>=3&&agent.closing.memory?.state==='proposed');
+  // Optional split of the proposals: space-scoped memory and role (직군) memory.
+  const spaceCount=space.memory?.space||0,roleCount=space.memory?.role||0,total=proposals||spaceCount+roleCount;
+  const hasMemory=total>0||space.agents.some(agent=>agent.closing?.step>=3&&agent.closing.memory?.state==='proposed');
   const count=panelCounts({spaces:[space]}).working;
-  const memoryWidth=hasMemory?(compact?(proposals>9?32:22):64):0;
+  const memoryWidth=hasMemory?(compact?(total>9?32:22):spaceCount&&roleCount?96:spaceCount||roleCount?68:64):0;
+  const memoryLabel=compact?`◈${total?` ${total}`:''}`
+    :spaceCount&&roleCount?`공간 ${spaceCount} · 직군 +${roleCount}`:spaceCount?`공간 +${spaceCount}`:roleCount?`직군 +${roleCount}`
+    :`기억 제안${total?` ${total}`:''}`;
+  const memoryTooltip=spaceCount||roleCount?['기억 제안',spaceCount&&`공간 ${spaceCount}건`,roleCount&&`직군 ${roleCount}건`].filter(Boolean).join(' · ')
+    :`기억 제안${total?` ${total}`:''}`;
+  const memoryTextSize=compact&&total>9?8:9;
   const countWidth=count>0?(compact?24:32):0;
   // The flow coordinate origin is the card's right edge. Derive the memory
   // badge centre from the same fixed widths and spacing used by its header.
   const memoryAnchorX=-(PANEL_GEOMETRY.padding+PANEL_GEOMETRY.border+countWidth+(countWidth?PANEL_GEOMETRY.gap:0)+memoryWidth/2);
-  return {...PANEL_GEOMETRY,compact,hasMemory,memoryWidth,countWidth,count,memoryAnchorX};
+  return {...PANEL_GEOMETRY,compact,hasMemory,memoryWidth,memoryLabel,memoryTooltip,memoryTextSize,countWidth,count,memoryAnchorX};
 }
 const qualified=(nav,key)=>nav?.machine?`${nav.machine}/${nav[key]}`:nav?.[key];
 export function navigatePanelAgent(agent){
@@ -125,6 +133,16 @@ export function panelLayout(feed, eventState, nativeSpaces=[],groupMap=null) {
       }
     }
     pushDone();
+    // Parked sessions sit at the bottom of the card, outside every issue block.
+    if(groups.parked?.length){
+      gap();
+      for(const agent of groups.parked){
+        const child=Boolean(groups.rowMeta?.get(agent.id)?.parent),height=agentRowHeight(agent,child);
+        anchors.set(agent.id,{y:row+(child?height:ROW)/2,kind:'agent',space:space.id,computer:space.computer});
+        card.rows.push({kind:'agent',agent,y:row,height,parked:true});row+=height;
+        for(const fold of groups.parkedFolds||[])if(fold.after===agent.id){card.rows.push({kind:'children-more',fold,y:row,parked:true});row+=22;}
+      }
+    }
     if(!card.rows.length){card.rows.push({kind:'empty',y:row});row+=ROW;}
     card.height=row-y+5;cards.push(card);y+=card.height+10;
   }
@@ -161,7 +179,19 @@ const text=(value,color,size=10)=>div().min_w(0).truncate().text_size(size).text
 // keep the teal closing tone, closed is dimmed with its row.
 const cleanupTone=(kind,t)=>kind==='cleanup_wait'?(t.ansi5||t.muted):kind==='closed'?t.dim:(t.ansi6||t.accent);
 const roleViewTone=(tone,color,t)=>tone==='warn'?t.blocked:tone==='accent'?t.accent:tone==='review'?(t.ansi5||t.accent):tone==='teal'?(t.ansi6||t.accent):tone==='active'?color:t.muted;
-function stageBar(agent,tag,color,t,motion,width,cleanup=null,reason='',waitLabel=null){
+// A parked row's stage slot names the state and, when the producer gives a reopen id and allows it, the reopen action.
+const parkedCanReopen = agent => Boolean(agent.parked?.reopen_id) && agent.parked.reopenable !== false;
+function parkedLabel(agent,width,reopening){
+  const reopenable=parkedCanReopen(agent);
+  return reopening?'다시 여는 중…':width<300||!reopenable?'보관됨':'보관됨 · 다시 열기';
+}
+function stageBar(agent,tag,color,t,motion,width,cleanup=null,reason='',waitLabel=null,reopening=false){
+  if(agentParked(agent)){
+    const label=parkedLabel(agent,width,reopening),tone=parkedCanReopen(agent)?(t.ansi6||t.accent):t.muted;
+    return h_flex().w(width<300?64:120).h(18).flex_none().items_center().justify_end()
+      .tooltip([agent.parked?.reason,label].filter(Boolean).join(' · '))
+      .child(text(label,tone,9).id(`panel-parked-${agent.id}`).accessibility_label(label));
+  }
   const closing=agent.closing;
   const rv=agent.role_view||null;
   const blocked=agent.status==='blocked'||Boolean(closing?.blocked_reason);
@@ -177,7 +207,7 @@ function stageBar(agent,tag,color,t,motion,width,cleanup=null,reason='',waitLabe
     slot.child(text(labelText,rvColor,9).id(`panel-role-view-${agent.id}`).accessibility_label(rv.detail||rv.label));
     if(!narrow&&rv.steps){
       slot.child(h_flex().id(`panel-role-steps-${agent.id}`).gap(2).flex_none().items_center().children(
-        Array.from({length:rv.steps.total},(_,index)=>div().id(`panel-role-step-${agent.id}-${index}`).w(7).h(3).flex_none()
+        Array.from({length:rv.steps.total},(_,index)=>div().id(`panel-role-step-${agent.id}-${index}`).w(8).h(3).flex_none()
           .bg(index<rv.steps.current?rvColor:t.border))));
     }
     return slot;
@@ -228,13 +258,22 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
   const tagTip=[profession&&`직무 ${profession}`,!profession&&group&&`역할군 ${group}`,agent.coordinator&&'리드 칸 · 이슈에 묶이지 않음',role&&`역할 ${role}`,heldTip].filter(Boolean).join('\n');
   const line=h_flex().id(`panel-agent-content-${agent.id}`).w_full().min_w(0).gap(5).items_center().opacity(ghost?0:1)
     .when(born&&motion,e=>e.transition('opacity',{duration:180,easing:'ease-out'}));
-  const dimmed=rowState?rowState==='closed':status==='done';
+  const parked=agentParked(agent);
+  const reopenId=parked&&agent.parked?.reopenable!==false?agent.parked?.reopen_id||null:null;
+  const reopening=Boolean(reopenId&&view.reopenBusy?.[reopenId]);
+  const knowledge=agent.knowledge?.count>0?agent.knowledge:null;
+  const knowledgeTip=knowledge?`지식 ${knowledge.count}건 실림`:'';
+  const dimmed=!parked&&(rowState?rowState==='closed':status==='done');
   const row=h_flex().id(`panel-agent-${agent.id}`).relative().h(child?PANEL_GEOMETRY.child:ROW).flex_none().pl(child?30+(depth-1)*16:7).pr(7).gap(5).items_center().rounded(3)
-    .opacity(dimmed||agent.report_missing?0.52:1)
+    .opacity(parked?0.72:dimmed||agent.report_missing?0.52:1)
     .when(born,e=>e.border(1).border_dashed().border_color(color))
-    .tooltip([agent.title,tagTip,agent.role_view?.detail,agent.tooltip_addr,agent.closing?.blocked_reason,reasonLine,detail.tooltip].filter(Boolean).join('\n'))
-    .when(Boolean(agent.nav)&&agent.closing?.step!==4,e=>e.cursor_pointer().hover(h=>h.bg(t.hover))
-      .on_click((_event,cx)=>{cx.stop_propagation();navigatePanelAgent(agent);}));
+    .when(parked&&!born,e=>e.border(1).border_dashed().border_color(t.border))
+    .tooltip([agent.title,tagTip,agent.role_view?.detail,knowledgeTip,agent.parked?.reason,agent.tooltip_addr,agent.closing?.blocked_reason,reasonLine,detail.tooltip].filter(Boolean).join('\n'))
+    // A parked row opens nothing to focus; when reopenable, a click asks the producer to reopen it.
+    .when(!parked&&Boolean(agent.nav)&&agent.closing?.step!==4,e=>e.cursor_pointer().hover(h=>h.bg(t.hover))
+      .on_click((_event,cx)=>{cx.stop_propagation();navigatePanelAgent(agent);}))
+    .when(Boolean(reopenId&&view.reopenParked),e=>e.cursor_pointer().hover(h=>h.bg(t.hover))
+      .on_click((_event,cx)=>{cx.stop_propagation();if(!reopening)view.reopenParked(reopenId,cx);}));
   line
     .child(div().relative().size(13).flex_none().child(familyIcon(agent,status,t)).when(Boolean(detail.remoteBadge),e=>e.child(detail.remoteBadge)))
     // Role chip (구현·검수·통합): a review task that kept its original title still reads as a review.
@@ -246,6 +285,10 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
       .border_color(roleTone||t.border).text_size(8).text_color(roleTone||t.muted).tooltip(tagTip)
       .accessibility_label(tagTip).child(`${group||(role?role[0]:'')}${others.length?`+${others.length}`:''}`)))
     .child(text(agent.title||'Untitled task',t.foreground,11).id(`panel-title-${agent.id}`).flex_1().when(narrow&&Boolean(roleText||others.length),e=>e.min_w(TITLE_MIN)))
+    // Knowledge loaded into the session: a small count pill (the row tooltip carries it on a narrow panel).
+    .when(!narrow&&!child&&Boolean(knowledge),e=>e.child(div().id(`panel-knowledge-${agent.id}`).flex_none().px(3).rounded(3).border(1)
+      .border_color(t.ansi6||t.accent).text_size(8).text_color(t.ansi6||t.accent).tooltip(knowledgeTip)
+      .accessibility_label(knowledgeTip).child(knowledge.label||`지식 ${knowledge.count}`)))
     // A session holding several issues sits under its current one; the others are counted, listed on hover.
     .when(!narrow&&others.length>0,e=>e.child(div().id(`panel-issues-${agent.id}`).flex_none().px(3).rounded(3).bg(t.surface)
       .text_size(8).text_color(t.muted).tooltip(heldTip)
@@ -257,8 +300,8 @@ export function agentRow(view,agent,space,tag,state,color,t,motion){
     .bg(detail.statusColor|| (status==='blocked'?t.blocked:status==='working'?color:t.dim)));
   const cleanup=child?null:agentCleanupLabel(agent,view.now??Date.now());
   const waitLabel=child||cleanup?null:agentWaitLabel(agent);
-  const showStage=!child&&(agent.closing||tag||cleanup||waitLabel||Boolean(agent.role_view)||agent.stage!==5&&status!=='done');
-  if(showStage&&!stacked)line.child(stageBar(agent,tag,color,t,motion,view.panelWidth||224,cleanup,reasonLine,waitLabel));
+  const showStage=!child&&(parked||agent.closing||tag||cleanup||waitLabel||Boolean(agent.role_view)||agent.stage!==5&&status!=='done');
+  if(showStage&&!stacked)line.child(stageBar(agent,tag,color,t,motion,view.panelWidth||224,cleanup,reasonLine,waitLabel,reopening));
   const remembered=agent.closing?.memory;
   // Error and quota marks still take the slot; otherwise a producer state draws
   // its glyph, held still during an event tag on this row.
@@ -289,6 +332,7 @@ export function cardView(view,card,state,color,computerNames,t,motion,rowEntitie
   const localTone=paletteMode(t)==='light'?'#56307D':'#c3a6ff';
   const selected=space.native?.active;
   const memory=state.packets.some(event=>event.kind==='memory'&&event.to===space.id&&event.phase==='ping');
+  const memoryBadge=metrics.hasMemory?view.memoryBadge?.(space)||null:null;
   const box=v_flex().id(`panel-space-${space.id}`).relative().flex_none().min_w(0);
   if(!bodyOnly)box.ml(8).mr(RIGHT).mb(10).rounded(6).border(1).border_color(sharing?color:t.border).bg(t.chrome);
   if(!bodyOnly)box.child(h_flex().h(PANEL_GEOMETRY.header).flex_none().px(7).gap(4).items_center().rounded(5).bg(selected?t.selected:t.surface)
@@ -308,7 +352,11 @@ export function cardView(view,card,state,color,computerNames,t,motion,rowEntitie
       .max_w((view.panelWidth||224)<300?(sharing?32:48):95).min_w(0).tooltip(partners.map(partner=>partner.name).join(', '))
       .child(svg('mods/sixfold-desk/icons/link.svg').size(11).flex_none().text_color(localTone)).child(text(partnerLabel,localTone,10))))
     .when(metrics.hasMemory,e=>e.child(div().id(`panel-memory-${space.id}`).w(memoryWidth).flex_none().px(compact?1:4).h(16).truncate().rounded(3).bg(memory?color:t.selected)
-      .text_color(memory?t.background:t.ansi6||t.accent).text_size(compact&&space.memory.proposals>9?8:9).tooltip(`기억 제안${space.memory.proposals?` ${space.memory.proposals}`:''}`).child(compact?`◈${space.memory.proposals?` ${space.memory.proposals}`:''}`:`기억 제안${space.memory.proposals?` ${space.memory.proposals}`:''}`)))
+      .text_color(memory?t.background:t.ansi6||t.accent).text_size(metrics.memoryTextSize).tooltip(metrics.memoryTooltip)
+      // The space's own workspace badge (when one opens something) also opens from this count.
+      .when(Boolean(memoryBadge),e=>e.cursor_pointer()
+        .on_click((_event,cx)=>{cx.stop_propagation();view.activateBadge?.(memoryBadge);}))
+      .child(metrics.memoryLabel)))
     .when(count>0,e=>e.child(text(`◌ ${count}`,t.muted,compact?8:10).w(countWidth).flex_none())));
   // One line for both tools: Slack (channel · unread) and the work tool (project name · unread).
   // Linear alerts sit on its chip, which opens the issue search with the alerted issues on top.
@@ -361,7 +409,7 @@ export function cardView(view,card,state,color,computerNames,t,motion,rowEntitie
       // Under an issue heading the agents are indented, with a thin guide line, so each
       // issue reads as its own group. Ungrouped cards keep the flat rows.
       // A coordinator sits flat under the Slack/Linear line, outside every issue block.
-      box.child(groups?.grouped&&!row.coordinator?div().id(`panel-issue-indent-${row.agent.id}`).relative().flex_none().pl(PANEL_GEOMETRY.issueIndent)
+      box.child(groups?.grouped&&!row.coordinator&&!row.parked?div().id(`panel-issue-indent-${row.agent.id}`).relative().flex_none().pl(PANEL_GEOMETRY.issueIndent)
         .child(div().absolute().left(7).top(0).bottom(0).w(1).bg(t.border))
         .child(agentView):agentView);
     }

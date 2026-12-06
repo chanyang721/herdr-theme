@@ -11,6 +11,10 @@ export function validate(schema, value, start = schema) {
     if (rule.type && !typeOk(rule.type, v)) return bad(`type ${rule.type}`);
     if (rule.const !== undefined && v !== rule.const) ok = bad('const');
     if (rule.enum && !rule.enum.includes(v)) ok = bad('enum');
+    if (typeof v === 'number') {
+      if (rule.minimum !== undefined && v < rule.minimum) ok = bad('minimum');
+      if (rule.maximum !== undefined && v > rule.maximum) ok = bad('maximum');
+    }
     if (typeof v === 'string') {
       if (rule.pattern && !new RegExp(rule.pattern, 'u').test(v)) ok = bad('pattern');
       if (rule.maxLength !== undefined && v.length > rule.maxLength) ok = bad('maxLength');

@@ -23,7 +23,7 @@ import { paneUsage } from './session-usage.js';
 import { paneMeta, paneMetaChip, showPaneIndex, showTitle } from './pane-meta.js';
 import { paneWork, paneWorkChip } from './pane-work.js';
 import { watchBadges, workspaceBadges } from './badges.js';
-import { watchAsks, askSection, hasAsks, paneAskButton, initAskPopup, askPopup, spaceAskView, openAskPopup } from './asks.js';
+import { watchAsks, askSection, hasAsks, paneAskButton, initAskPopup, askPopup, spaceAskView, openAskPopup, sendReopenAction } from './asks.js';
 import { mountRepoFlow, repoComputerChips, repoFlowHeight } from './repo-flow-view.js';
 import { askFor } from './ask-model.js';
 import { watchReports, reportsSection } from './session-reports.js';
@@ -35,7 +35,7 @@ import {createRetainedPanel} from './panel-retained.js';
 import {taskComputerAnchors,taskComputerRecord,hostedTaskLayout,isAntigravity,antigravityTitle,antigravityIconPath} from './panel-host.js';
 import {subscribeJsonFile,subscribeFileChanges,fileDelivery,FILE_CHANGED_COMMAND} from './panel-io.js';
 import {watchSidebarFiles} from './sidebar-files.js';
-import {orderSpaceCards,spaceBadges,lineBadges,metaBadges} from './sidebar-meta.js';
+import {orderSpaceCards,spaceBadges,lineBadges,metaBadges,memoryBadge,activateBadge} from './sidebar-meta.js';
 import {watchMic,paneMic,paneMicChip,MIC_KEY} from './mic.js';
 import {subscribeLiveEvents} from './live-events.js';
 import {createRetainedCards} from './retained-cards.js';
@@ -171,7 +171,9 @@ export default class SixfoldDesk extends View {
         count:(space,motion)=>workspaceUnreadCounts(space.name,{alerts:space.alerts,connections:space.alerts?.connections,motion}).total,
         badge:(space,t,onOpen,motion)=>workspaceUnreadBadge(space,t,{onOpen,alerts:space.alerts,connections:space.alerts?.connections,motion}),
         notifications:(space,query='')=>workspaceNotifications(space.name,{alerts:space.alerts,connections:space.alerts?.connections,query})},
-      cardBadges:metaBadges(this),
+      cardBadges:metaBadges(this),memoryBadge:memoryBadge(this),activateBadge,
+      // A parked row asks the configured bridge to reopen it (asks.js); the panel keeps the busy flags.
+      reopenParked:(panel,id,cx)=>sendReopenAction(panel,id,cx,this.askBridge),
       onIssueRequest:(space,key,desired)=>{
         const serial=globalThis.__sixfoldIssueRequestSerial=(globalThis.__sixfoldIssueRequestSerial||0)+1;
         const id=`request-${Date.now().toString(36)}-${serial.toString(36)}-${Math.random().toString(36).slice(2,14)}`;
@@ -1132,9 +1134,15 @@ export default class SixfoldDesk extends View {
         .when(Boolean(feedPartner),e=>e.child(chip(`sf-task-partner-${s.id}`,feedPartner.name,feedTone,'device-computer')))
         .when(!feedPartner&&Boolean(partnerTail),e=>e.child(partnerTail))
         .when(Boolean(localPartner),e=>e.child(chip(`sf-local-partner-${s.id}`,localPartner.name+(localPartners.length>1?` +${localPartners.length-1}`:''),paletteMode(t)==='light'?'#56307D':'#c3a6ff','link')))
-        .when(Boolean(metrics?.hasMemory),e=>e.child(div().id(`sf-task-memory-${s.id}`).w(metrics.memoryWidth).flex_none().h(16).rounded(3).bg(t.selected)
-          .text_size(9).text_color(t.ansi6||t.accent).truncate().tooltip(`기억 제안${task.memory.proposals?` ${task.memory.proposals}`:''}`)
-          .child(metrics.compact?`◈${task.memory.proposals?` ${task.memory.proposals}`:''}`:`기억 제안${task.memory.proposals?` ${task.memory.proposals}`:''}`)))
+        .when(Boolean(metrics?.hasMemory),e=>{
+          const memBadge=memoryBadge(this)(task);
+          return e.child(div().id(`sf-task-memory-${s.id}`).w(metrics.memoryWidth).flex_none().px(metrics.compact?1:4).h(16).rounded(3).bg(t.selected)
+            .text_size(metrics.memoryTextSize).text_color(t.ansi6||t.accent).truncate().tooltip(metrics.memoryTooltip)
+            .when(Boolean(memBadge),el=>el.cursor_pointer()
+              .on_mouse_down('left',(_ev,cx)=>cx.stop_propagation())
+              .on_click((_ev,cx)=>{cx.stop_propagation();activateBadge(memBadge);}))
+            .child(metrics.memoryLabel));
+        })
         .when(Boolean(metrics?.count),e=>e.child(div().w(metrics.countWidth).flex_none().text_size(10).text_color(t.muted).child(`◌ ${metrics.count}`)))
         .when(!lineBadges(spaceBadges(this,s)),e=>e.child(workspaceBadges(this,s,t)))
         .when(!metrics,e=>e.child(div().text_size(10).text_color(t.muted).child(String(members.length))))

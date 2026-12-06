@@ -5,7 +5,7 @@ export function classicPanelImports(source){
   // Card order and badge placement use the real module in sidebar-meta.test.mjs and
   // sidebar-coexist.test.mjs; classic fixtures keep native order and file badges.
   source=source.replace(/import \{[^}]+\} from '\.\/sidebar-meta\.js';/,
-    "const orderSpaceCards=groups=>groups,spaceBadges=(view,s)=>view.fileBadges?.[`${s.machine??''}|${String(s.id).split('/').pop()}`]||[],lineBadges=list=>list.some(b=>b.tone!=='dim'),metaBadges=()=>()=>null;");
+    "const orderSpaceCards=groups=>groups,spaceBadges=(view,s)=>view.fileBadges?.[`${s.machine??''}|${String(s.id).split('/').pop()}`]||[],lineBadges=list=>list.some(b=>b.tone!=='dim'),metaBadges=()=>()=>null,memoryBadge=()=>()=>null,activateBadge=()=>{};");
   // Repo Flow's own view is tested in repo-flow-panel.test.mjs; classic fixtures carry no repo_flow.
   source=source.replace(/import \{[^}]+\} from '\.\/repo-flow-view\.js';/,
     'const mountRepoFlow=()=>null,repoComputerChips=()=>null,repoFlowHeight=()=>0;');

@@ -342,6 +342,36 @@ export function sendAction(view, card, action, cx, extra = null) {
     }
   });
 }
+// Asks the configured bridge to reopen a parked session. The request names only the producer's
+// opaque `reopen_id`; whether and how the session comes back is the producer's decision.
+// `view.reopenBusy` holds one flag per id while a request runs; `view.reopenErrors` the last code.
+const REOPEN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
+export function sendReopenAction(view, reopenId, cx, bridge = view.askBridge) {
+  if (typeof reopenId !== 'string' || !REOPEN_ID.test(reopenId) || !bridge) return false;
+  view.reopenBusy ??= {}; view.reopenErrors ??= {};
+  if (view.reopenBusy[reopenId]) return false;
+  const id = `${Date.now().toString(36)}-${(++sequence).toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  const request = { schema: 1, id, action: 'reopen', reopenId, createdAt: new Date().toISOString() };
+  view.reopenBusy[reopenId] = true; delete view.reopenErrors[reopenId]; cx.notify();
+  cx.spawn(async cx => {
+    try {
+      const current = bridgeFrom(valueOf(await snapshot('bridge')));
+      if (JSON.stringify(current) !== JSON.stringify(bridge)) throw new ActionError('changed');
+      const path = requestPath(appHome(), id);
+      await writeTextFile(path, JSON.stringify(request), null);
+      const result = await exec(bridge.python, [bridge.script, ...bridge.args, path]);
+      if (result.code !== 0 || !acceptedReceipt(result.stdout, id)) {
+        throw new ActionError(receiptError(result.stdout, id) ?? 'failed');
+      }
+    } catch (error) {
+      view.reopenErrors[reopenId] = error instanceof ActionError ? error.code : 'failed';
+    } finally {
+      delete view.reopenBusy[reopenId];
+      cx.notify();
+    }
+  });
+  return true;
+}
 const stop = el => el.on_mouse_down('left', (_e, cx) => cx.stop_propagation()).on_mouse_up('left', (_e, cx) => cx.stop_propagation());
 function button(id, text, color, t, action, enabled = true) {
   return stop(div().id(id).px(10).py(4).rounded(4).border(1).border_color(enabled ? color : t.border)

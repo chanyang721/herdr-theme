@@ -7,8 +7,8 @@ const feed=agents=>({v:1,at:'2026-11-09T05:00:00Z',computers:[{id:'c1',name:'Des
 const base=(id,fields={})=>({id,family:'claude',title:id,stage:2,status:'idle',closing:null,nav:null,...fields});
 const at=value=>Date.parse(value);
 
-test('the seven contract states survive cleaning and projection; anything else is dropped',()=>{
-  assert.deepEqual(ROW_STATES,['working','idle','needs_human','unseen_result','cleanup_wait','closing','closed']);
+test('the eight contract states survive cleaning and projection; anything else is dropped',()=>{
+  assert.deepEqual(ROW_STATES,['working','idle','needs_human','unseen_result','cleanup_wait','closing','closed','parked']);
   const clean=cleanPanelFeed(feed([...ROW_STATES.map(state=>base(state,{state})),base('bad',{state:'needs_input'}),base('old')]));
   const agents=clean.spaces[0].agents;
   for(const state of ROW_STATES)assert.equal(agentRowState(agents.find(a=>a.id===state)),state);

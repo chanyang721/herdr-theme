@@ -42,6 +42,40 @@ const toolUrl=value=>typeof value==='string'&&value.length<=2048&&!/[\\\u0000-\u
 const cleanMemory = value => object(value) && ['pending', 'saved', 'proposed'].includes(value.state)
   ? { state: value.state, proposals: integer(value.proposals) } : null;
 const copyMemory = value => value ? { state: value.state, proposals: value.proposals } : null;
+// A space's memory proposals; optional `space` and `role` split them by where each would be kept
+// (this space, or its whole role group). Kept only when the producer sends them.
+const cleanSpaceMemory = value => ({ proposals: integer(value?.proposals),
+  ...(object(value) && Number.isInteger(value.space) && value.space >= 0 ? { space: integer(value.space) } : {}),
+  ...(object(value) && Number.isInteger(value.role) && value.role >= 0 ? { role: integer(value.role) } : {}) });
+// Short display text kept as sent: trimmed, no control characters, at most `max` characters.
+const shortLabel = (value, max) => typeof value === 'string' && value.trim() && !/[\u0000-\u001f\u007f]/.test(value)
+  && [...value.trim()].length <= max ? value.trim() : null;
+// Knowledge the producer loaded into a session: a count and an optional pill label. Display only.
+function cleanKnowledge(value) {
+  if (!object(value) || !Number.isInteger(value.count) || value.count < 1 || value.count > 999) return null;
+  const out = { count: value.count };
+  if (owns(value, 'label')) {
+    const text = shortLabel(value.label, 32);
+    if (!text) return null;
+    out.label = text;
+  }
+  return out;
+}
+// A parked (archived) session row. `reopen_id` is the opaque key a reopen request carries
+// back to the producer's bridge; the panel never decides whether a session can reopen.
+const REOPEN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
+function cleanParked(value) {
+  if (!object(value) || typeof value.reopen_id !== 'string' || !REOPEN_ID.test(value.reopen_id)) return null;
+  if (owns(value, 'reopenable') && typeof value.reopenable !== 'boolean') return null;
+  const out = { reopen_id: value.reopen_id, reopenable: value.reopenable !== false };
+  if (owns(value, 'reason')) {
+    const text = shortLabel(value.reason, 120);
+    if (!text) return null;
+    out.reason = text;
+  }
+  return out;
+}
+export const agentParked = agent => Boolean(agent?.parked) || agent?.state === 'parked';
 // A space's own notifications (panel-feed.md «spaces[].alerts»). Display values only:
 // an unknown read state stays null and is never counted as unread.
 const ALERT_SOURCES = ['slack', 'linear', 'github'];
@@ -121,7 +155,7 @@ const ISSUE_PARENT = /^[A-Z][A-Z0-9]{0,9}-\d{1,7}$/;
 const catalogSource = value => value?.source === 'linear-ledger' ? { source: 'linear-ledger' } : {};
 // Optional producer row state (docs/panel-feed.md). Display only: the
 // panel never derives a state, a keep reason or a close deadline by itself.
-export const ROW_STATES = Object.freeze(['working', 'idle', 'needs_human', 'unseen_result', 'cleanup_wait', 'closing', 'closed']);
+export const ROW_STATES = Object.freeze(['working', 'idle', 'needs_human', 'unseen_result', 'cleanup_wait', 'closing', 'closed', 'parked']);
 export const WAIT_KINDS = Object.freeze(['active', 'status', 'conversation', 'last_pane', 'pinned', 'in_use', 'review_pending', 'report_delivery', 'identity', 'review', 'acceptance', 'report', 'input', 'cleanup']);
 const WAIT_LABELS = Object.freeze({status:'상태 확인',conversation:'대화 보호',last_pane:'마지막 칸',pinned:'고정 유지',in_use:'사용 중',review_pending:'검수 대기',report_delivery:'보고전달대기',identity:'신원 확인',review:'검수 확인',acceptance:'수락 대기',report:'보고 확인',input:'입력 확인',cleanup:'정리 확인'});
 const MAX_CLEANUP_S = 7 * 24 * 3600;
@@ -184,7 +218,7 @@ function cleanCleanup(value) {
 }
 const agentExtras = agent => {
   const profession = cleanProfession(agent.profession), roleGroup = cleanProfession(agent.role_group),
-    roleView = cleanRoleView(agent.role_view);
+    roleView = cleanRoleView(agent.role_view), knowledge = cleanKnowledge(agent.knowledge), parked = cleanParked(agent.parked);
   return ({
   // An unknown state is dropped, not kept as null, so the row falls back to the
   // four-status mark exactly as an older feed does.
@@ -205,6 +239,8 @@ const agentExtras = agent => {
   ...(roleGroup ? { role_group: roleGroup } : {}),
   ...(agent.coordinator === true ? { coordinator: true } : {}),
   ...(roleView ? { role_view: roleView } : {}),
+  ...(knowledge ? { knowledge } : {}),
+  ...(parked ? { parked } : {}),
   ...(owns(agent, 'own_issue') ? { own_issue: text(agent.own_issue, 80) || null } : {}),
   ...(owns(agent, 'issues') ? { issues: [...new Set(list(agent.issues, 20).map(key => text(key, 80)).filter(Boolean))] } : {}),
   });
@@ -303,7 +339,7 @@ export function cleanPanelFeed(raw) {
       id: value.id, name: text(value.name, 100), bundle: text(value.bundle, 80),
       computer: knownComputers.has(value.computer) ? value.computer : null, nav: navigation(value.nav, 'space_id'),
       share, slack: object(value.slack) && text(value.slack.channel, 80) ? { channel: text(value.slack.channel, 80) } : null,
-      work, issues, memory: { proposals: integer(value.memory?.proposals) }, agents,
+      work, issues, memory: cleanSpaceMemory(value.memory), agents,
       ...(owns(value, 'issue_catalog') ? { issue_catalog: cleanCatalog(value.issue_catalog, value.id) } : {}),
       // The producer's short label for what the whole space is (2026-11-19); display only.
       ...(cleanProfession(value.role_group) ? { role_group: cleanProfession(value.role_group) } : {}),
@@ -583,15 +619,19 @@ export function agentGroups(space, { includeClosedIds = new Set(), expandedIssue
   // Lead rows (`coordinator: true`, as the producer marks them) belong to no issue: the card lists them,
   // with their own sub-tasks as a tree, under its Slack/Linear line. A finished sub-task leaves.
   const leadOf = agent => {
+    if (agentParked(agent)) return null;
     for (let at = agent, seen = new Set(); at && !seen.has(at.id); seen.add(at.id), at = parents.get(at.parent_id))
-      if (at.coordinator === true) return at;
+      if (!agentParked(at) && at.coordinator === true) return at;
     return null;
   };
   const underLead = new Set(all.filter(leadOf).map(agent => agent.id));
   const leadTree = treeAgents(sortedAgents(all.filter(agent => underLead.has(agent.id) && shown(agent)
     && (agent.coordinator === true || agentState(agent) !== 'done'))), expandedParents);
-  const leads = { coordinators: leadTree.agents, coordinatorFolds: leadTree.folds };
-  const input = all.filter(agent => !underLead.has(agent.id));
+  // Parked (archived) rows are never folded away as closed: they sit at the bottom of the card,
+  // after the working rows and outside every issue block, in the producer's order.
+  const parkedTree = treeAgents(all.filter(agent => agentParked(agent)), expandedParents);
+  const leads = { coordinators: leadTree.agents, coordinatorFolds: leadTree.folds, parked: parkedTree.agents, parkedFolds: parkedTree.folds };
+  const input = all.filter(agent => !underLead.has(agent.id) && !agentParked(agent));
   // Where a row belongs: its own issue when the producer names one, else the issue it carries. A row
   // whose own issue is explicitly unknown (null) and that has a parent sits in its parent's bucket, folded.
   const unknown = new Set();
@@ -636,7 +676,7 @@ export function agentGroups(space, { includeClosedIds = new Set(), expandedIssue
   const empty = { groupsHidden: 0, issueHidden: 0, issuesExpanded: false, groupsExpandable: false, issuesFiltered: 0, doneFold: null };
   if (!space?.work) {
     const tree = treeAgents(agents, expandedParents);
-    return { grouped: false, groups: [], ...leads, ...empty, ...tree, rowMeta: new Map([...leadTree.rowMeta, ...tree.rowMeta]) };
+    return { grouped: false, groups: [], ...leads, ...empty, ...tree, rowMeta: new Map([...leadTree.rowMeta, ...parkedTree.rowMeta, ...tree.rowMeta]) };
   }
   // Every issue to work on is shown, each with its panes right under it; Linear's status alone hides one
   // (2026-11-17): a finished issue (completed, canceled, duplicate) leaves the list, and the ones finished
@@ -664,7 +704,7 @@ export function agentGroups(space, { includeClosedIds = new Set(), expandedIssue
   filtered += doneExpanded ? 0 : done.length;
   return { grouped: true, groups, ...leads, agents: groups.flatMap(group => group.agents), hidden: groups.reduce((sum, group) => sum + group.hidden, 0),
     ...empty, issuesFiltered: filtered, doneFold: done.length ? { count: done.length, expanded: doneExpanded } : null,
-    rowMeta: new Map([...leadTree.rowMeta, ...groups.flatMap(group => [...group.rowMeta])]), folds: groups.flatMap(group => group.folds) };
+    rowMeta: new Map([...leadTree.rowMeta, ...parkedTree.rowMeta, ...groups.flatMap(group => [...group.rowMeta])]), folds: groups.flatMap(group => group.folds) };
 }
 
 const sameReferences = (a, b) => a?.length === b.length && b.every((value, index) => value === a[index]);
@@ -688,7 +728,7 @@ function copyDisplaySpace(space, agents) {
     slack: space.slack ? { channel: space.slack.channel } : null,
     work: space.work ? { tool: space.work.tool, key: space.work.key, open: space.work.open,...(owns(space.work,'name')?{name:space.work.name}:{}),...(owns(space.work,'url')?{url:space.work.url}:{}) } : null,
     issues: copyIssues(space.issues),
-    memory: { proposals: space.memory.proposals }, agents,
+    memory: cleanSpaceMemory(space.memory), agents,
     ...(space.role_group ? { role_group: { id: space.role_group.id, label: space.role_group.label } } : {}),
     ...(space.alerts ? { alerts: copySpaceAlerts(space.alerts) } : {}),
     ...(owns(space, 'issue_catalog') ? { issue_catalog: space.issue_catalog ? {

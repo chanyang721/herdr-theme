@@ -15,7 +15,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "properties": {"agents": {"type": "array", "items": {"$ref": "#/$defs/agent"}}, "role_group": {"$ref": "#/$defs/profession"}}
+        "properties": {"agents": {"type": "array", "items": {"$ref": "#/$defs/agent"}}, "role_group": {"$ref": "#/$defs/profession"}, "memory": {"$ref": "#/$defs/space_memory"}}
       }
     }
   },
@@ -123,7 +123,39 @@
     },
     "agent": {
       "type": "object",
-      "properties": {"profession": {"$ref": "#/$defs/profession"}, "role_group": {"$ref": "#/$defs/profession"}, "coordinator": {"const": true}, "role_view": {"$ref": "#/$defs/role_view"}}
+      "properties": {"profession": {"$ref": "#/$defs/profession"}, "role_group": {"$ref": "#/$defs/profession"}, "coordinator": {"const": true}, "role_view": {"$ref": "#/$defs/role_view"}, "state": {"enum": ["working", "idle", "needs_human", "unseen_result", "cleanup_wait", "closing", "closed", "parked"]}, "knowledge": {"$ref": "#/$defs/knowledge"}, "parked": {"$ref": "#/$defs/parked"}}
+    },
+    "space_memory": {
+      "description": "Memory proposals waiting in the space; `space` and `role` optionally split the count by scope.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proposals"],
+      "properties": {
+        "proposals": {"type": "integer", "minimum": 0},
+        "space": {"type": "integer", "minimum": 0},
+        "role": {"type": "integer", "minimum": 0}
+      }
+    },
+    "knowledge": {
+      "description": "Knowledge entries loaded into the session, drawn as a small count pill.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count"],
+      "properties": {
+        "count": {"type": "integer", "minimum": 1, "maximum": 999},
+        "label": {"type": "string", "minLength": 1, "maxLength": 32}
+      }
+    },
+    "parked": {
+      "description": "A parked (archived) session kept at the bottom of its space card. `reopen_id` is the opaque key a reopen request carries.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reopen_id"],
+      "properties": {
+        "reopen_id": {"type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,119}(?![\\s\\S])$"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 120},
+        "reopenable": {"type": "boolean"}
+      }
     },
     "role_view_steps": {
       "type": "object",

@@ -13,9 +13,10 @@ async function module(){
   return import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 }
 
-test('seven explicit states have distinct non-colour shapes and never infer a close policy',async()=>{
+test('eight explicit states (parked reuses the closed box) and never infer a close policy',async()=>{
   const {SESSION_STATES,sessionDisplay,sessionDescription}=await module();
-  assert.equal(Object.keys(SESSION_STATES).length,7);assert.equal(new Set(Object.values(SESSION_STATES).map(x=>x.shape)).size,7);
+  assert.equal(Object.keys(SESSION_STATES).length,8);assert.equal(new Set(Object.values(SESSION_STATES).map(x=>x.shape)).size,7);
+  assert.equal(SESSION_STATES.parked.shape,SESSION_STATES.closed.shape);assert.equal(SESSION_STATES.parked.animated,false);
   assert.equal(sessionDisplay({state:'unproven',reason:'close soon'}),null);assert.equal(sessionDisplay({status:'idle'}),null);
   for(const state of Object.keys(SESSION_STATES)){
     const value=sessionDisplay({state,reason:'Actual policy: 47 minutes remaining'});

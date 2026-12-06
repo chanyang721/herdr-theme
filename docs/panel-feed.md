@@ -284,11 +284,38 @@ before the row disappears; a supplied blocking reason keeps the row visible.
 Optional closing `memory` data distinguishes pending storage, saved memory and
 proposals; a separate memory event carries its packet to the workspace badge.
 
-Optional agent `state` names one of seven row states: `working`, `idle`,
-`needs_human`, `unseen_result`, `cleanup_wait`, `closing` or `closed`. Each has
-its own shape (dot ring, empty ring, diamond with `!`, check, moon, open box,
-closed box), so colour is never the only difference; motion off shows still
-frames. A row without a known `state` keeps the four-status mark. Optional
+A space's `memory` (`{proposals}`) may also split its count with optional
+non-negative integers `space` (space-scoped memory) and `role` (role memory).
+The header badge then reads **공간 N · 직군 +M** (or one side alone) on a wide
+panel and **◈ N** on a narrow one; the tooltip names both counts. A feed with
+only `proposals` keeps the old **기억 제안 N** badge. When the space has a
+workspace badge (`data/sixfold/workspace-badges.json`, described in
+`mods/sixfold-desk/badges.js`) that opens
+a window or runs a command, clicking the memory badge opens that badge too.
+
+Optional agent `knowledge` (`{count, label?}`, `count` 1–999, `label` up to 32
+characters) adds a small pill after the row title (**지식 N** or the label) on a
+wide panel, and **지식 N건 실림** to the row tooltip at every width. It is display
+data only.
+
+Optional agent `parked` (`{reopen_id, reason?, reopenable?}`) or `state:
+"parked"` marks an archived session. Parked rows are never folded away as
+closed: they sit at the bottom of their space card, outside every issue block,
+dimmed with a dashed outline, and the stage slot reads **보관됨 · 다시 열기**
+(**보관됨** on a narrow panel or with `reopenable: false`). Clicking a reopenable
+row writes a `bridge-actions/<id>.json` request
+(`{schema: 1, id, action: "reopen", reopenId, createdAt}`) and runs the same
+configured bridge that answers question cards; the slot reads **다시 여는 중…**
+until the bridge returns. `reopen_id` is an opaque key (letters, digits, `_` and
+`-`, up to 120 characters); whether the session comes back is the producer's
+decision.
+
+Optional agent `state` names one of eight row states: `working`, `idle`,
+`needs_human`, `unseen_result`, `cleanup_wait`, `closing`, `closed` or `parked`.
+Each of the first seven has its own shape (dot ring, empty ring, diamond with
+`!`, check, moon, open box, closed box), so colour is never the only difference;
+`parked` reuses the closed box and is told apart by its label and row outline.
+Motion off shows still frames. A row without a known `state` keeps the four-status mark. Optional
 `keep_reason` is one producer sentence on why the session stays open or when it
 closes, retained verbatim in the row tooltip. Rows stay compact instead of
 adding a second line for every reason. Optional `wait_kind` supplies the compact

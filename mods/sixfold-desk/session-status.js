@@ -12,6 +12,8 @@ export const SESSION_STATES=Object.freeze({
   cleanup_wait:{label:'정리 대기',shape:'moon',animated:true,asset:'cleanup_wait'},
   closing:{label:'닫는 중',shape:'tray',animated:true,asset:'closing'},
   closed:{label:'닫힘',shape:'box',animated:false,asset:'closed'},
+  // A parked (archived) session that can be opened again; it reuses the closed archive box.
+  parked:{label:'보관됨',shape:'box',animated:false,asset:'closed'},
 });
 const text=value=>typeof value==='string'?value.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,240):'';
 export function sessionDisplay(value){

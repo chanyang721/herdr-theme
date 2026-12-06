@@ -115,7 +115,7 @@ class PanelRoot extends View{
   }
 }
 
-export function createRetainedPanel(cx,{macTitlebar=false,onClassic=null,onDispose=null,onIssueRequest=null,embedded=false,onHostChange=null,schedule=fn=>fn(),cardAlerts=null,slackAlerts=null,cardBadges=null,spaceUnread=null,liveAgents=()=>[]}={}){
+export function createRetainedPanel(cx,{macTitlebar=false,onClassic=null,onDispose=null,onIssueRequest=null,embedded=false,onHostChange=null,schedule=fn=>fn(),cardAlerts=null,slackAlerts=null,cardBadges=null,memoryBadge=null,activateBadge=null,reopenParked=null,spaceUnread=null,liveAgents=()=>[]}={}){
   const prune=()=>{
   for(const previous of [...registry.values()]){
     let retired=previous.protocol!=='2';try{retired||=previous.life?.is_done()===true;}catch{retired=true;}
@@ -146,6 +146,10 @@ export function createRetainedPanel(cx,{macTitlebar=false,onClassic=null,onDispo
   c.cardAlerts=cardAlerts?space=>cardAlerts(space,c.motion):null;c.slackAlerts=slackAlerts;
   // The host's workspace badges with a state ride on the same line: {key, view(t)} or null.
   c.cardBadges=cardBadges?space=>space.native?cardBadges(space.native):null:null;
+  // The memory count opens the space's workspace badge (host lookup); a parked row's click asks
+  // the host to reopen it, with one busy flag per reopen id.
+  c.memoryBadge=memoryBadge;c.activateBadge=activateBadge;c.reopenBusy=Object.create(null);
+  c.reopenParked=reopenParked?(id,cx)=>reopenParked(c,id,cx):null;
   // A space with an issue popover shows one unread count on its meta line; pressing it opens
   // the popover on its 알림 tab. The host supplies {count, badge, notifications} (alert-inbox.js).
   c.spaceUnread=spaceUnread;
@@ -164,7 +168,7 @@ export function createRetainedPanel(cx,{macTitlebar=false,onClassic=null,onDispo
   c.alertMarks=new Map();
   c.alertMark=space=>{
     const state=c.issueStates.get(space.id);
-    return JSON.stringify([c.cardAlerts?.(space)||null,c.cardBadges?.(space)?.key||null,space.work&&c.spaceUnread?c.spaceUnread.count(space,c.motion):null,state?.open?issueAlertSignature(shared('sixfold.linearItems')??[],space.name):'',shared('sixfold.alertPopover')?.space===space.name?shared('sixfold.alertPopover'):null,
+    return JSON.stringify([c.cardAlerts?.(space)||null,c.cardBadges?.(space)?.key||null,c.memoryBadge?.(space)?.id||null,space.work&&c.spaceUnread?c.spaceUnread.count(space,c.motion):null,state?.open?issueAlertSignature(shared('sixfold.linearItems')??[],space.name):'',shared('sixfold.alertPopover')?.space===space.name?shared('sixfold.alertPopover'):null,
       state?.open?[[...readPendingIds()].sort().join(','),lastReadError()]:null,
       state?.open?[autoSignature(shared('sixfold.linearAuto'),space.name),[...busyKeys()].sort().join(','),[...doneIds()].sort().join(','),autoError()]:null,
       state?.open?startSignature(state):null]);
@@ -638,7 +642,7 @@ export function createRetainedPanel(cx,{macTitlebar=false,onClassic=null,onDispo
         const tag=c.events.tags.get(agent.id),ping=rowArrival(c.events,agent.id);
         const born=c.events.spawning.has(agent.id);
         const revealed=c.motion&&born&&c.events.active.some(event=>event.to===agent.id&&(event.kind==='spawn'||event.allocation?.kind==='new')&&event.elapsed>=PANEL_TIMING.packetMs);
-        const rowKey=signature([agent,agentReason(agent,c.now).text,c.rowMeta.get(agent.id),tag?.id||null,tag?.label||null,ping,born,revealed,c.motion,c.animated.has(agent.id),panelWidthClass(c.panelWidth),c.themeRevision]);
+        const rowKey=signature([agent,agentReason(agent,c.now).text,c.rowMeta.get(agent.id),tag?.id||null,tag?.label||null,ping,born,revealed,c.motion,c.animated.has(agent.id),panelWidthClass(c.panelWidth),c.themeRevision,Boolean(agent.parked&&c.reopenBusy[agent.parked.reopen_id])]);
         if(c.rowKeys.get(agent.id)!==rowKey){c.rowKeys.set(agent.id,rowKey);c.notify(c.rows.get(agent.id));}
       }
       if(!c.cards.has(space.id)){c.cards.set(space.id,make(PanelSpace,space.id));structure=true;}

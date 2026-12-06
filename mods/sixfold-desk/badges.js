@@ -68,6 +68,12 @@ function activate(badge){
       ...(typeof key==='string'?{key}:{}),...(Number.isFinite(width)?{width}:{}),...(Number.isFinite(height)?{height}:{})});
   }else if(badge.command)run(badge.command.name,badge.command.args);
 }
+export const activateBadge=badge=>{if(badge)activate(badge);};
+// The badge another surface (a task card's memory count) opens: the first that opens a
+// window, else the first that opens or runs anything; null when none does.
+export function launchBadge(list){
+  return list.find(b=>b.open?.kind==='window')||list.find(b=>b.open||b.command)||null;
+}
 
 // A badge is drawn with exactly the text its producer wrote.
 export const badgeLabel=b=>b.text;
@@ -82,7 +88,7 @@ export function workspaceBadges(view,s,t){
       .when(Boolean(b.tooltip),e=>e.tooltip(b.tooltip).accessibility_label(b.tooltip))
       .when(Boolean(b.open||b.command),e=>e.cursor_pointer()
         .on_mouse_down('left',(_e,cx)=>cx.stop_propagation()).on_mouse_up('left',(_e,cx)=>cx.stop_propagation())
-        .on_click((_e,cx)=>{cx.stop_propagation();activate(b);}))
+        .on_click((_e,cx)=>{cx.stop_propagation();activateBadge(b);}))
       .child(badgeLabel(b));
   }));
 }
