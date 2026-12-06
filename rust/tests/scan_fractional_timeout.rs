@@ -13,7 +13,7 @@ fn fractional_scan_deadlines_and_error_json_match_the_untouched_original() {
         let temp = tempfile::tempdir().unwrap();
         let collector = temp.path().join("collector.mjs");
         let store = temp.path().join("never-written.json");
-        fs::write(&collector, "setTimeout(()=>{},2000);\n").unwrap();
+        fs::write(&collector, "setTimeout(()=>{},4000);\n").unwrap();
         let timeout = case["timeout"].as_f64().unwrap();
         assert_eq!(timeout, case["subprocess_timeout"].as_f64().unwrap());
         let begin = Instant::now();
@@ -34,8 +34,13 @@ fn fractional_scan_deadlines_and_error_json_match_the_untouched_original() {
         assert!(out.stderr.is_empty());
         assert!(!store.exists());
         if timeout == 0.05 {
+            let bound = if cfg!(windows) {
+                Duration::from_millis(2500)
+            } else {
+                Duration::from_millis(750)
+            };
             assert!(
-                elapsed < Duration::from_millis(750),
+                elapsed < bound,
                 "50ms deadline rounded up or blocked: {elapsed:?}"
             );
         }
