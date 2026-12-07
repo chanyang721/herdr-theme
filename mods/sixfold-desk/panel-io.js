@@ -244,6 +244,11 @@ function ownedSubscription(cx,subscribe,callback,prefix=null){
 // change the watch had not picked up, restart the hub's watch (dropping stuck
 // reads and rereading every subscribed file).
 const STUCK_READ_MS=20000;
+// Forced restarts per hub, shared by every copy of this module. A check that decided on a restart
+// from an older count leaves it to the one that already ran, so several subscriptions on one hub
+// restart its watch once. Kept here, not on the hub, so a hub made by an older copy is covered too.
+const forcedRestarts=globalThis.__sixfoldHubForcedRestarts??=new WeakMap();
+const restart=(hub,owner)=>{forcedRestarts.set(hub,(forcedRestarts.get(hub)??0)+1);metrics.watchRestarts++;hub.heal(owner,{force:true});};
 function verifier(owned,path,root){
   let checking=0,token=0,missed=0;
   return owner=>{
@@ -257,12 +262,15 @@ function verifier(owned,path,root){
         const hub=hubFor(root);
         if(typeof hub.readNow!=='function'){metrics.errors++;metrics.lastErrorKind='hub_without_read_now';return;}
         const seen=hub.peek(path);
-        if(seen?.pending&&seen.age>=STUCK_READ_MS){missed=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
+        if(seen?.pending&&seen.age>=STUCK_READ_MS){missed=0;restart(hub,owner);}
         else hub.heal(owner);
+        // Another subscription's check on the same hub may restart the watch while this one
+        // reads. That restart already rereads every file, so this check does not add its own.
+        const generation=forcedRestarts.get(hub)??0;
         const outcome=await hub.readNow(path);
         if(!owned.live())return;
         if(outcome==='changed'&&!seen?.pending){
-          if(++missed>=2){missed=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
+          if(++missed>=2){missed=0;if((forcedRestarts.get(hub)??0)===generation)restart(hub,owner);}
         }else if(outcome==='unchanged')missed=0;
         const current=hub.snapshot(path);
         if(current&&(current.hash!==owned.state.hash||current.status!==owned.state.status)){

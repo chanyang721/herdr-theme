@@ -280,13 +280,14 @@ export default class SixfoldDesk extends View {
     // whose wake command never arrived (FEED_STALE_MS) and, every FEED_VERIFY_MS, compares the task
     // feed's hash on disk with the one it last received. That native read parses nothing when the
     // hash matches; a mismatch delivers the file and restarts a shared watch left by a retired copy.
+    // The request cards get the same check: they are the only way to answer, so they must not stay stale.
     let feedVerifiedAt=0;
     this.feedHealth=createPoll(cx,{every:FEED_STALE_MS,spawn:false,
       visible:()=>this.sidebarVisible!==false&&window()?.visible!==false,
       job:context=>{
         fileReceiver.recoverStale?.(FEED_STALE_MS);
         const at=Date.now();
-        if(at-feedVerifiedAt>=FEED_VERIFY_MS){feedVerifiedAt=at;taskFeed.verify?.(context);}
+        if(at-feedVerifiedAt>=FEED_VERIFY_MS){feedVerifiedAt=at;taskFeed.verify?.(context);this.verifyAsks?.(context);}
       }});
     // shared.json (~740 KB) is rewritten on every setShared. Only the change matters here: the few
     // keys below are read from the host's own copy, never by reading and freezing the whole file.

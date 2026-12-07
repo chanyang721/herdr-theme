@@ -699,3 +699,21 @@ test('after a failed read the same unchanged file brings the subscriber back to 
     assert.equal(rows.at(-1).hash,'h1');assert.deepEqual(rows.at(-1).value,{content:1});
   }finally{stop();}
 });
+
+test('two subscriptions that both stayed behind restart the shared watch once, not once each',async()=>{
+  const f=await fixture(),cx=f.context(),a=[],b=[],pathA=`${f.home}/cards.json`,pathB=`${f.home}/bridge.json`;
+  const stopA=f.io.subscribeJsonFile(cx,pathA,snapshot=>a.push(snapshot)),stopB=f.io.subscribeJsonFile(cx,pathB,snapshot=>b.push(snapshot));
+  try{
+    await f.pump();
+    let round=2;
+    f.reader(async(p,options)=>{const hash=`${p===pathA?'a':'b'}-${round}`;return options.hash===hash?{status:'ok',hash,changed:false,value:null}:{status:'ok',hash,changed:true,value:{round}};});
+    stopA.verify(cx);stopB.verify(cx);await f.pump();
+    assert.equal(a.at(-1).hash,'a-2');assert.equal(b.at(-1).hash,'b-2');
+    const before=f.io.panelIoDiagnostics().watchRestarts,watches=f.watchCalls.length;
+    round=3;stopA.verify(cx);stopB.verify(cx);await f.pump();
+    assert.equal(a.at(-1).hash,'a-3');assert.equal(b.at(-1).hash,'b-3');
+    assert.equal(f.io.panelIoDiagnostics().watchRestarts,before+1,'the second miss of both files restarts the watch once');
+    assert.equal(f.watchCalls.length,watches+1);
+    assert(a.every((row,index)=>index===0||row.hash!==a[index-1].hash)&&b.every((row,index)=>index===0||row.hash!==b[index-1].hash),'no duplicate deliveries');
+  }finally{stopA();stopB();}
+});
