@@ -224,16 +224,21 @@ test('the health check verifies both card inputs and stops with the watcher',asy
 });
 
 test('a refresh read that never settles is given up after the bound and its late answer is ignored',async()=>{
-  const f=runtime(),held=[];let hold=true;
-  f.host.readJsonSnapshot=path=>hold?new Promise(done=>held.push(()=>done({status:'missing'}))):Promise.resolve(path.endsWith('cards.json')?{status:'ready',value:{schema:1,cards:[question]}}:{status:'ready',value:bridge});
+  const f=runtime(),held=[];
+  f.host.readJsonSnapshot=path=>new Promise(done=>held.push({path,done}));
+  const answer=(from,to,cards)=>{for(const read of held.slice(from,to))read.done(cards===null?{status:'missing'}:read.path.endsWith('cards.json')?{status:'ready',value:{schema:1,cards}}:{status:'ready',value:bridge});};
   const mod=await loadCards(f.host),view={},cx=context();mod.watchAsks(view,cx);await Promise.resolve();
   const now=Date.now;let clock=now();Date.now=()=>clock;
   try{
     const stuck=view.refreshAsks(cx);clock+=19000;assert.equal(view.refreshAsks(cx),stuck,'inside the bound the outstanding read is reused');
-    clock+=2000;hold=false;const next=view.refreshAsks(cx);assert.notEqual(next,stuck);await next;
+    clock+=2000;const next=view.refreshAsks(cx);assert.notEqual(next,stuck);assert.equal(held.length,4);
+    // The abandoned read answers first, while the new one is still in flight.
+    answer(0,2,null);await stuck;
+    assert.equal(view.asks[0].id,permission.id,'the abandoned read cannot hide the cards');
+    assert.equal(view.refreshAsks(cx),next,'the read in flight is still the one in use');
+    answer(2,4,[question]);await next;
     assert.equal(view.asks[0].id,question.id,'the new read is applied');
-    for(const release of held)release();await stuck;
-    assert.equal(view.asks[0].id,question.id,'the abandoned read cannot hide the cards afterwards');
-    const again=view.refreshAsks(cx);assert.notEqual(again,next,'a finished read does not block the next one');await again;
+    const again=view.refreshAsks(cx);assert.notEqual(again,next,'a finished read does not block the next one');
+    answer(4,6,[question]);await again;
   }finally{Date.now=now;view.stopAsks();}
 });

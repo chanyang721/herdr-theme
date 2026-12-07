@@ -259,10 +259,13 @@ function verifier(owned,path,root){
         const seen=hub.peek(path);
         if(seen?.pending&&seen.age>=STUCK_READ_MS){missed=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
         else hub.heal(owner);
+        // Another subscription's check on the same hub may restart the watch while this one
+        // reads. That restart already rereads every file, so this check does not add its own.
+        const generation=hub.watchGeneration;
         const outcome=await hub.readNow(path);
         if(!owned.live())return;
         if(outcome==='changed'&&!seen?.pending){
-          if(++missed>=2){missed=0;metrics.watchRestarts++;hub.heal(owner,{force:true});}
+          if(++missed>=2){missed=0;if(hub.watchGeneration===generation){metrics.watchRestarts++;hub.heal(owner,{force:true});}}
         }else if(outcome==='unchanged')missed=0;
         const current=hub.snapshot(path);
         if(current&&(current.hash!==owned.state.hash||current.status!==owned.state.status)){
