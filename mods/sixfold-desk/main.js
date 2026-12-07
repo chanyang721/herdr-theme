@@ -313,8 +313,7 @@ export default class SixfoldDesk extends View {
     this.askNameOf=terminal=>{const p=panes().find(x=>x.terminal===terminal);if(!p)return terminal||'';
       const s=spaces().find(x=>x.tabs.some(tab=>tab.id===p.tab));return `${s?.name?`${s.name} · `:''}${title(p)}`;};
     watchAsks(this, cx);
-    watchReports(this, cx);
-    this.syncCardActivity=()=>{const active=this.sidebarVisible;this.setAsksActive?.(active);this.setReportsActive?.(active);};
+    this.syncCardActivity=()=>{const active=this.sidebarVisible;this.setAsksActive?.(active);};
     this.syncCardActivity();
     // File notifications start a small number of finite native transitions.
     // No frame-by-frame JavaScript animation or old-message replay on reload.
@@ -1435,8 +1434,7 @@ export default class SixfoldDesk extends View {
           .when(discoveryOnly,row=>row.child(div().text_size(10).text_color(t.dim).child(this.lang()==='ko'?'설정 → Machines에서 SSH 컴퓨터를 등록하세요.':'Register an SSH computer in Settings → Machines.')))))
         )
       .when(unplacedAsks.length>0, e=>e.child(askSection({asks:unplacedAsks,askErrors:this.askErrors},t,this.lang(),terminal=>{const p=panes().find(x=>x.terminal===terminal);return p?title(p):(terminal||'');})))
-      .when((this.sessionReports ?? []).length>0, e=>e.child(reportsSection(this,t)))
-      .when(visibleAlerts(this.alerts).length>0, e=>e.child(alertSection(this,t)))
+      // Footer session-reports and alerts sections removed (2026-12-07): per-space cards & inbox popovers carry alerts.
       .when(routes.length>0,e=>e.child(v_flex().id('sf-transient-flows').flex_none().px(10).py(6).gap(3).bg(t.surface).border_t(1).border_color(t.border)
         .children(routes.slice(0,2).map(flow=>h_flex().id(`sf-transfer-${flow.id}`).gap(5).items_center().text_size(10)
           .tooltip(`${label(flow.source)} → ${label(flow.target)} · ${this.lang()==='ko'?'전송 이벤트 · 읽음 확인 아님':'Send event, not a read receipt'}`)

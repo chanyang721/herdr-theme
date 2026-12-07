@@ -48,9 +48,11 @@ test('native computer navigator, task rows, documents, badges and local question
   const c=createRetainedPanel(cx,{embedded:true});c.apply(cleanPanelFeed(raw),'ready');
   const desk=new Desk();Object.assign(desk,{panelRetained:c,panelTrackingActive:true,panelState:{feed:c.feed},computers:{local:{label:'Local'},machines:{worker:{label:'Worker'}}},
     site:{},messageEvents:[],workflowNodes:[],workflowEvents:[],activeFlows:[],pendingFlows:[],sidebarNotices:[],expandedAgents:new Set(),readMessages:{},
-    workspaceIcons:{},workspacePins:{spaces:[]},docsSpaces:new Set(),docsHeights:{},alerts:[],
+    workspaceIcons:{},workspacePins:{spaces:[]},docsSpaces:new Set(),docsHeights:{},
+    alerts:[{id:'a-1',project:'Medihomes',status:'needs-you',title:'LUK-1083',summary:'나를 멘션한 Linear 댓글',at:Date.now()}],
     asks:[{id:'demo-question',revision:'r1',kind:'permission',title:'Demo question',actions:[{id:'cancel',label:'Cancel'}]}],
-    askChoices:{},askBusy:{},askErrors:{},sessionReports:[]});
+    askChoices:{},askBusy:{},askErrors:{},
+    sessionReports:[{id:'r-1',title:'준비 상태 대기 | medihomes',summary:'asked the session for its final report',state:'waiting',terminal:'t1'}]});
   const ids=tree=>flatten(tree).flatMap(node=>node.calls.filter(call=>call[0]==='id').map(call=>call[1]));
   const localTree=desk.render(cx),localIds=ids(localTree);
   assert(localIds.includes('sf-computer-local'));assert(localIds.includes('sf-computer-remote:worker'));
@@ -58,6 +60,8 @@ test('native computer navigator, task rows, documents, badges and local question
   assert(localIds.includes('sf-badge-sp-local-memo'));assert(localIds.includes('sf-settings'));assert(localIds.includes('sf-new-space'));
   assert(localIds.includes('sf-space-extras-sp-local'),'workspace badges have their own row instead of taking the title width');
   assert(localIds.includes('sf-asks'));assert(localIds.includes('sf-ask-group-0'));
+  assert(!localIds.includes('sf-session-reports'),'footer session-reports section is removed');
+  assert(!localIds.includes('sf-alerts'),'footer alerts section is removed');
   // Answers moved to the pane popup: the sidebar keeps a compact, clickable summary only.
   assert(!localIds.includes('sf-ask-demo-question-action-0'));
   assert(flatten(localTree).some(node=>node.nodes.includes(c.bodyFor(native[0]))),'retained tasks are inside the native workspace card');
