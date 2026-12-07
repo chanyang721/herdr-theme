@@ -4,7 +4,7 @@ const REGISTRY='__sixfoldFileFeedHubsV1';
 // Raised whenever a hub gains something callers rely on (heal, peek ages, the
 // read ordering rule, readNow). A shared hub left by an older copy with a lower
 // value is replaced, whatever its generation name says.
-export const FILE_HUB_API=3;
+export const FILE_HUB_API=4;
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 const keyOf=value=>{
   if(typeof value!=='string'||!value)throw new TypeError('A file path is required');
