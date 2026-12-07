@@ -187,13 +187,14 @@ function createAskInputController(view, cx) {
   return ctrl;
 }
 
+const REFRESH_STUCK_MS=20000;
 // Space tabs share these cards; their placement does not change automatic popups.
 export function watchAsks(view, cx) {
   view.stopAsks?.();
   view.asks = null; view.askChoices = Object.create(null); view.askBusy = Object.create(null); view.askErrors = Object.create(null); view.askBridge = null;
   const directory=`${appHome()}${ROOT}`,inputs=[['bridge',bridgeFrom],['cards',parseAsks]];
   const cached=new Map(),seen=new Set(),subscriptions=[];
-  let stopped=false,active=true,previous,pendingNotify=false,loading=null,version=0;
+  let stopped=false,active=true,previous,pendingNotify=false,loading=null,loadingAt=0,version=0;
   const apply=()=>{
     if(stopped||seen.size!==inputs.length)return;
     const bridge=cached.get('bridge')??null,cards=bridge?(cached.get('cards')?.cards??null):null;
@@ -224,9 +225,13 @@ export function watchAsks(view, cx) {
   };
   for(const [key,parse] of inputs)subscriptions.push(subscribeJsonFile(cx,`${directory}/${key==='cards'?'cards':'bridge'}.json`,snapshot=>accept(key,parse,snapshot)));
   const refresh=(context=cx)=>{
-    apply();if(stopped||loading)return loading;
-    const observed=version;
-    loading=(context??cx).spawn(async()=>{
+    apply();if(stopped)return loading;
+    // A read whose owner went away never settles. Past the bound it is given up
+    // (the version check drops its late answer), so one lost read cannot hold
+    // back every later refresh.
+    if(loading){if(Date.now()-loadingAt<REFRESH_STUCK_MS)return loading;version++;loading=null;}
+    const observed=version;loadingAt=Date.now();
+    const mine=loading=(context??cx).spawn(async()=>{
       try{
         const values=await Promise.all(inputs.map(([key])=>readJsonSnapshot(`${directory}/${key}.json`).catch(()=>({status:'invalid'}))));
         if(stopped||version!==observed)return;
@@ -240,11 +245,15 @@ export function watchAsks(view, cx) {
           }
         }
         version++;apply();
-      }finally{loading=null;}
-    });return loading;
+      }finally{if(loading===mine)loading=null;}
+    });return mine;
   };
   const stop=()=>{if(stopped)return;stopped=true;for(const release of subscriptions.splice(0))release();};
   view.stopAsks=stop;view.refreshAsks=refresh;
+  // The owner's bounded health timer calls this: each input is compared with
+  // the file on disk, so a change whose notification or read was lost still
+  // reaches the cards instead of leaving answered ones on screen.
+  view.verifyAsks=(context=cx)=>{if(stopped)return;for(const release of subscriptions)release.verify?.(context??cx);};
   view.setAsksActive=value=>{active=value!==false;apply();};
   return stop;
 }

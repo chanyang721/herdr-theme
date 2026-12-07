@@ -211,3 +211,29 @@ test('explicit refresh is coalesced and disposal ignores pending input snapshots
   const before=otherCx.notifications;other.stopAsks();resolve({status:'missing'});await first;
   assert.equal(otherCx.notifications,before);assert.equal(other.asks[0].id,permission.id);view.stopAsks();
 });
+
+test('the health check verifies both card inputs and stops with the watcher',async()=>{
+  const f=runtime(),checks=[],subscribe=f.host.subscribeJsonFile;
+  f.host.subscribeJsonFile=(cx,path,callback)=>{const release=subscribe(cx,path,callback),stop=()=>release();stop.verify=owner=>{checks.push([path,owner]);return true;};return stop;};
+  const mod=await loadCards(f.host),view={},cx=context(),owner={};mod.watchAsks(view,cx);await Promise.resolve();
+  view.verifyAsks(owner);
+  assert.deepEqual(checks.map(([path])=>path).sort(),['/demo/data/sixfold/bridge.json','/demo/data/sixfold/cards.json']);
+  assert(checks.every(([,used])=>used===owner),'the check runs in the caller\'s scope');
+  view.verifyAsks();assert.equal(checks.at(-1)[1],cx,'without an owner the watcher\'s own context is used');
+  const before=checks.length;view.stopAsks();view.verifyAsks(owner);assert.equal(checks.length,before);
+});
+
+test('a refresh read that never settles is given up after the bound and its late answer is ignored',async()=>{
+  const f=runtime(),held=[];let hold=true;
+  f.host.readJsonSnapshot=path=>hold?new Promise(done=>held.push(()=>done({status:'missing'}))):Promise.resolve(path.endsWith('cards.json')?{status:'ready',value:{schema:1,cards:[question]}}:{status:'ready',value:bridge});
+  const mod=await loadCards(f.host),view={},cx=context();mod.watchAsks(view,cx);await Promise.resolve();
+  const now=Date.now;let clock=now();Date.now=()=>clock;
+  try{
+    const stuck=view.refreshAsks(cx);clock+=19000;assert.equal(view.refreshAsks(cx),stuck,'inside the bound the outstanding read is reused');
+    clock+=2000;hold=false;const next=view.refreshAsks(cx);assert.notEqual(next,stuck);await next;
+    assert.equal(view.asks[0].id,question.id,'the new read is applied');
+    for(const release of held)release();await stuck;
+    assert.equal(view.asks[0].id,question.id,'the abandoned read cannot hide the cards afterwards');
+    const again=view.refreshAsks(cx);assert.notEqual(again,next,'a finished read does not block the next one');await again;
+  }finally{Date.now=now;view.stopAsks();}
+});
