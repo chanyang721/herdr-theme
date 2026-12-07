@@ -4,7 +4,7 @@ const REGISTRY='__sixfoldFileFeedHubsV1';
 // Raised whenever a hub gains something callers rely on (heal, peek ages, the
 // read ordering rule, readNow). A shared hub left by an older copy with a lower
 // value is replaced, whatever its generation name says.
-export const FILE_HUB_API=4;
+export const FILE_HUB_API=3;
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 const keyOf=value=>{
   if(typeof value!=='string'||!value)throw new TypeError('A file path is required');
@@ -216,10 +216,6 @@ export function createFileHub(adapter){
   return {
     apiVersion:FILE_HUB_API,
     get disposed(){return disposed;},
-    // Changes whenever the watch is started or stopped. Callers that decided on
-    // a restart from an older reading compare it, so several checks finishing
-    // together restart the watch once.
-    get watchGeneration(){return watchToken;},
     diagnostics(){
       const files=[...entries.values()].map(entry=>Object.freeze({path:entry.path,hash:entry.hash,status:entry.snapshot?.status??null,subscriptions:entry.listeners.size,pending:Boolean(entry.reading),dirty:entry.dirty}));
       return Object.freeze({...metrics,lastPaths:Object.freeze([...metrics.lastPaths]),files:Object.freeze(files),disposed,
