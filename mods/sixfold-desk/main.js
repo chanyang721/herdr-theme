@@ -41,7 +41,6 @@ import {watchMic,paneMic,paneMicChip,MIC_KEY} from './mic.js';
 import {subscribeLiveEvents} from './live-events.js';
 import {createRetainedCards} from './retained-cards.js';
 import {createPoll,changeGate} from './poll.js';
-import {watchRunnerFeed,runnerSection} from './runner-feed.js';
 
 const isSlimV2=()=>typeof settings==='function'?settings()?.slimV2!==false:true;
 const linkMargin=()=>isSlimV2()?7:48;
@@ -239,7 +238,6 @@ export default class SixfoldDesk extends View {
     this.asks=[];
     this.sessionReports=[];
     this.fileBadges={};
-    this.runnerRuns=[];
     if(!slim){
     this.repoActivity=createRepositoryController({after:(ms,fn)=>cx.timer.after(ms,fn),notify:()=>this.invalidateSidebar(),
       visible:()=>this.sidebarVisible!==false&&window()?.visible!==false,
@@ -337,7 +335,6 @@ export default class SixfoldDesk extends View {
       this.alerts=[];
       watchAlerts(this,cx);
       startAlertArrivals(this,cx);
-      watchRunnerFeed(this,cx);
     }
     // File notifications start a small number of finite native transitions.
     // No frame-by-frame JavaScript animation or old-message replay on reload.
@@ -1391,7 +1388,6 @@ export default class SixfoldDesk extends View {
       .children(askTabs)
       .when(Boolean(repoGraph),e=>e.child(repositorySection(repoGraph,t,{div,h_flex,v_flex},{gutter:gutter}))
         .child(repositoryFlowLayer(repoGraph,{agents:repoHost.anchors,repos:repoRows.anchors,height:repoHost.height+repoRows.height},this.repoActivity?.state,t,{div},{gutter:gutter})));
-    const runnerView=slim?runnerSection(this.runnerRuns,t,this.lang()):null;
     return v_flex().id('sixfold-sidebar').size_full().bg(t.chrome).text_color(t.foreground)
       // Width only matters to the task panel's breakpoints; between them the
       // flex layout resizes the cards without a redraw.
@@ -1461,7 +1457,6 @@ export default class SixfoldDesk extends View {
                 .when(motion, el => el.transition('top', { duration: packet.travelMs ?? 1600, easing: 'linear' }));
             });
           })))
-        .when(Boolean(runnerView),e=>e.child(runnerView))
         .when(!slim && Boolean(repoFlowView),e=>e.child(v_flex().id('sf-repo-flow').flex_none().pl(7).pr(gutter).pb(6).child(repoFlowView)
           .on_size_change((size,cx)=>{const h=size.height/(settings().zoom||1);if(Math.abs((this.repoFlowBlockHeight??0)-h)>0.5){this.repoFlowBlockHeight=h;this.invalidateSidebar?this.invalidateSidebar():cx.notify();}})))
         .child(section(`${discoveryOnly?selectedComputer.slice(10):this.computerLabel(selectedMachine)} · ${w.spaces}`)
