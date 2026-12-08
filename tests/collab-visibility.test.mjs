@@ -51,7 +51,7 @@ async function sidebar(runtime) {
     .replace(/import .* from '.\/alert-inbox.js';/, 'const workspaceAlertsRow=()=>null, hasWorkspaceAlerts=()=>false;').replace(/import .* from '.\/alert-arrivals.js';/,"const startAlertArrivals=()=>()=>{},alertArrivalLayer=()=>[],alertCardSignature=()=>'';")
     .replace(/import \{ panePet \} from '.\/pets.js';/, 'const panePet=()=>null;')
     .replace(/import \{ paneUsage \} from '.\/session-usage.js';/, 'const paneUsage=()=>null;').replace(/import \{ paneWork, paneWorkChip \} from '.\/pane-work.js';/,'const paneWork=()=>null,paneWorkChip=()=>null;').replace(/import \{ paneMeta, paneMetaChip, showPaneIndex, showTitle \} from '.\/pane-meta.js';/, 'const paneMeta=()=>null,paneMetaChip=()=>null,showPaneIndex=()=>false,showTitle=()=>true;')
-    .replace(/import \{ watchBadges, workspaceBadges \} from '.\/badges.js';/, 'const watchBadges=()=>{},workspaceBadges=()=>null;').replace(/import \{ watchAsks[^}]*\} from '.\/asks.js';/,'const watchAsks=()=>{},askSection=()=>null,hasAsks=()=>false,paneAskButton=()=>null,askPopup=()=>null;').replace(/import \{ askFor \} from '.\/ask-model.js';/,'const askFor=()=>null;').replace(/import \{ watchReports[^}]*\} from '.\/session-reports.js';/,'const watchReports=()=>{},reportsSection=()=>null;');
+    .replace(/import \{ watchBadges, workspaceBadges \} from '.\/badges.js';/, 'const watchBadges=()=>{},workspaceBadges=()=>null;').replace(/import \{ watchAsks[^}]*\} from '.\/asks.js';/,'const watchAsks=()=>{},askSection=()=>null,hasAsks=()=>false,paneAskButton=()=>null,askPopup=()=>null;').replace(/import \{ askFor \} from '.\/ask-model.js';/,'const askFor=()=>null;').replace(/import \{ watchReports[^}]*\} from '.\/session-reports.js';/,'const watchReports=()=>{},reportsSection=()=>null;').replace(/import \{watchRunnerFeed,runnerSection\} from '\.\/runner-feed\.js';/,'const watchRunnerFeed=()=>{},runnerSection=()=>null;');
   source = source.replace("import { breathingBorder, borderComet } from './collab-flow-view.js';", 'const breathingBorder=o=>{(globalThis.__breathCalls??=[]).push(o);return div().absolute().top(-1).left(-1).right(-1).bottom(-1).rounded(7).border(2).border_color(o.color);},borderComet=o=>{(globalThis.__flowCalls??=[]).push(o);return null;};');
   for (const name of ['model', 'flow', 'workflow', 'sidebar-identity', 'collab', 'collab-flow', 'motion']) source = source.replace(`'./${name}.js'`, JSON.stringify(new URL(`../mods/sixfold-desk/${name}.js`, import.meta.url).href));
   source = source.replace(/import \{ pipeline \} from [^;]+;/, 'const pipeline=o=>{(globalThis.__pipelineCalls??=[]).push(o);return div();};');
@@ -84,7 +84,7 @@ function runtime(agents, background = '#111a23') {
     terminals: () => [{ address: 't1' }, { address: 'worker/t1' }], window: () => ({}), layout: () => ({}),
     machines: () => [{ name: null, layout: 'ready' }, { name: 'worker', layout: 'ready' }],
     shared: () => undefined, setShared: () => {}, setAgentOrder: () => {}, run: () => {}, openOverlay: () => {},
-    settings: () => ({zoom: 1}),
+    settings: () => ({zoom: 1, slimV2: false}),
   };
 }
 
@@ -282,7 +282,7 @@ test('the comet timer wakes only on the next boundary and cancels when motion st
 
 test('border measurements use logical pixels at non-default zoom', async () => {
   try {
-    const v = view(await sidebar({...runtime([]), settings: () => ({zoom: 1.5})}));
+    const v = view(await sidebar({...runtime([]), settings: () => ({zoom: 1.5, slimV2: false})}));
     const measure = rows(v).get('sf-space-home').calls.find(call => call[0] === 'on_size_change')[1];
     let notifications = 0;
     const cx = {notify() {notifications++;}};

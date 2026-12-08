@@ -26,7 +26,7 @@ test('native computer navigator, task rows, documents, badges and local question
   const path=()=>new Proxy({},{get:(_t,key)=>key==='build'?()=>[]:()=>path()});
   globalThis.__sidebarCoexist={View:class{},div:element,svg:element,image:element,h_flex:element,v_flex:element,
     PathBuilder:{stroke:path},Input:{new:element},InputState:{new:()=>({on(){},value(){return '';}})},Popover:{new:element},
-    props:()=>({role:'sidebar'}),theme:()=>theme,window:()=>({platform:'windows',visible:true}),layout:()=>({}),settings:()=>({zoom:1}),
+    props:()=>({role:'sidebar'}),theme:()=>theme,window:()=>({platform:'windows',visible:true}),layout:()=>({}),settings:()=>({zoom:1,slimV2:false}),
     shared:key=>store.get(key),setShared:(key,value)=>store.set(key,value),spaces:()=>native,panes:()=>[],agents:()=>[],terminals:()=>[],
     focused:()=>({space:'sp-local',tab:'tab-local'}),machines:()=>[{name:null,layout:'ready'},{name:'worker',layout:'ready'}],
     run(){},setAgentOrder(){},appHome:()=>'/demo'};

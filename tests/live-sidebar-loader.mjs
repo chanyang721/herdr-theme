@@ -11,6 +11,7 @@ export async function loadSidebar(runtime,tag){
     .replace(/import \* as native from 'herdr';/,'const native=globalThis.__sixfoldTest;')
     .replace("'./file-feed.js'",JSON.stringify(new URL('../mods/sixfold-desk/file-feed.js',import.meta.url).href));
   ioSource+=`\n// load=${tag}`;
+  const _origSettings=runtime.settings; runtime.settings=()=>({slimV2:false,...(_origSettings?.()||{})});
   const io=await import('data:text/javascript;base64,'+Buffer.from(ioSource).toString('base64'));
   runtime.fileDelivery=io.fileDelivery;runtime.FILE_CHANGED_COMMAND=io.FILE_CHANGED_COMMAND;
   let source = await readFile(new URL('../mods/sixfold-desk/main.js', import.meta.url),'utf8');
@@ -37,6 +38,6 @@ export async function loadSidebar(runtime,tag){
     'const watchAlerts=()=>{};');
   source = source.replace(/import \{ panePet \} from '.\/pets.js';/,'const panePet=()=>null;')
   source = source.replace(/import \{ paneUsage \} from '.\/session-usage.js';/,'const paneUsage=()=>null;').replace(/import \{ paneWork, paneWorkChip \} from '.\/pane-work.js';/,'const paneWork=()=>null,paneWorkChip=()=>null;').replace(/import \{ paneMeta, paneMetaChip, showPaneIndex, showTitle \} from '.\/pane-meta.js';/,'const paneMeta=()=>null,paneMetaChip=()=>null,showPaneIndex=()=>false,showTitle=()=>true;');
-  source = source.replace(/import \{ watchBadges, workspaceBadges \} from '.\/badges.js';/,'const watchBadges=()=>{},workspaceBadges=()=>null;').replace(/import \{ watchAsks[^}]*\} from '.\/asks.js';/,'const watchAsks=()=>{},askSection=()=>null,hasAsks=()=>false;').replace(/import \{ askFor \} from '.\/ask-model.js';/,'const askFor=()=>null;').replace(/import \{ watchReports[^}]*\} from '.\/session-reports.js';/,'const watchReports=()=>{},reportsSection=()=>null;');
+  source = source.replace(/import \{ watchBadges, workspaceBadges \} from '.\/badges.js';/,'const watchBadges=()=>{},workspaceBadges=()=>null;').replace(/import \{ watchAsks[^}]*\} from '.\/asks.js';/,'const watchAsks=()=>{},askSection=()=>null,hasAsks=()=>false;').replace(/import \{ askFor \} from '.\/ask-model.js';/,'const askFor=()=>null;').replace(/import \{ watchReports[^}]*\} from '.\/session-reports.js';/,'const watchReports=()=>{},reportsSection=()=>null;').replace(/import \{watchRunnerFeed,runnerSection\} from '\.\/runner-feed\.js';/,'const watchRunnerFeed=()=>{},runnerSection=()=>null;');
   return import('data:text/javascript;base64,'+Buffer.from(source).toString('base64')+`#load=${tag}`);
 }

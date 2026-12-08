@@ -74,7 +74,7 @@ function makeRuntime({ role = 'pane', pane = 'p1', space = 'sp1', machine = null
     PathBuilder: { stroke: path }, Input: { new: () => element('input') },
     InputState: { new: () => ({ on() {}, value() { return ''; } }) }, Popover: { new: () => element('popover') },
     props: () => ({ role: state.role, pane: state.pane }), theme: () => THEME, window: () => ({ platform: 'windows', visible: true }),
-    layout: () => ({}), settings: () => ({ zoom: 1 }),
+    layout: () => ({}), settings: () => ({ zoom: 1, slimV2: false }),
     shared: key => store.get(key), setShared: (k, v) => store.set(k, v),
     spaces: () => state.spaces, panes: () => state.panes, agents: () => [], terminals: () => [],
     focused: () => ({ space: state.spaces[0].id, tab: state.spaces[0].tabs[0].id, pane: state.pane }),

@@ -371,7 +371,7 @@ test('actual sidebar facade retains 224/360px repo edges, computer filtering and
   const path=()=>new Proxy({},{get:(_t,key)=>key==='build'?()=>[]:()=>path()});
   globalThis.__repoSidebarRuntime={View:class{},div:node,svg:node,image:node,h_flex:node,v_flex:node,
     PathBuilder:{stroke:path},Input:{new:node},InputState:{new:()=>({on(){},value(){return '';}})},Popover:{new:node},
-    props:()=>({role:'sidebar'}),theme:()=>theme,window:()=>({platform:'windows',visible:true}),layout:()=>({}),settings:()=>({zoom:1}),
+    props:()=>({role:'sidebar'}),theme:()=>theme,window:()=>({platform:'windows',visible:true}),layout:()=>({}),settings:()=>({zoom:1,slimV2:false}),
     shared:key=>store.get(key),setShared:(key,value)=>store.set(key,value),spaces:()=>native,panes:()=>[],agents:()=>[],terminals:()=>[],
     focused:()=>({space:'sp-local',tab:'tab-local'}),machines:()=>[{name:null,layout:'ready'},{name:'worker',layout:'ready'}],
     run:(...args)=>commands.push(args),setAgentOrder(){},appHome:()=>'/demo'};

@@ -52,7 +52,7 @@ test('computer commands select the listed computer without moving focus, running
   const runtime={
     View:class {},div:noop,svg:noop,image:noop,h_flex:noop,v_flex:noop,
     props:()=>({role:'sidebar'}),theme:()=>({}),focused:()=>focus,spaces:()=>spaces,
-    agents:()=>[],panes:()=>[{pane:'p1',tab:'ha',focused:true,terminal:'t1'},{pane:'wp1',tab:'wt',focused:true,terminal:'w/t1'},{pane:'wp2',tab:'wt',focused:false,terminal:'w/t2'}],terminals:()=>[],window:()=>({}),layout:()=>({}),settings:()=>({}),
+    agents:()=>[],panes:()=>[{pane:'p1',tab:'ha',focused:true,terminal:'t1'},{pane:'wp1',tab:'wt',focused:true,terminal:'w/t1'},{pane:'wp2',tab:'wt',focused:false,terminal:'w/t2'}],terminals:()=>[],window:()=>({}),layout:()=>({}),settings:()=>({slimV2:false}),
     machines:()=>machines,shared:key=>state[key],setShared:(key,value)=>{state[key]=value;},setAgentOrder:()=>{},
     run:(command,args)=>calls.push({command,args}),openOverlay:args=>calls.push({overlay:args}),exec:async()=>{calls.push({exec:true});return '';},
     readTextFile:async()=>null,writeTextFile:async()=>{},appHome:()=>'/nowhere',
@@ -75,7 +75,7 @@ test('computer commands select the listed computer without moving focus, running
     .replace(/import \{([^}]+)\} from 'herdr';/,'const {$1}=globalThis.__shortcutRuntime;')
     .replace(/import \{[^}]*\} from '.\/docs-finder.js';/,"const docsFinder=(_view,_space,trigger)=>trigger,docsFinderSignature=()=>null,setDocsFinderOpen=()=>{},docsGroup=()=>null;").replace(/import \{[^}]*\} from '.\/docs.js';/,'const watchDocs=()=>{},currentDocs=()=>null,docsSection=()=>null,prepareDocsInput=()=>{};')
     .replace(/import \{ watchAlerts[^}]*\} from '.\/alerts.js';/,'const watchAlerts=()=>{},alertSection=()=>null,visibleAlerts=()=>[];')
-    .replace(/import \{ watchBadges[^}]*\} from '.\/badges.js';/,'const watchBadges=()=>{},workspaceBadges=()=>null;').replace(/import \{ watchAsks[^}]*\} from '.\/asks.js';/,'const watchAsks=()=>{},askSection=()=>null,hasAsks=()=>false;').replace(/import \{ askFor \} from '.\/ask-model.js';/,'const askFor=()=>null;').replace(/import \{ watchReports[^}]*\} from '.\/session-reports.js';/,'const watchReports=()=>{},reportsSection=()=>null;')
+    .replace(/import \{ watchBadges[^}]*\} from '.\/badges.js';/,'const watchBadges=()=>{},workspaceBadges=()=>null;').replace(/import \{ watchAsks[^}]*\} from '.\/asks.js';/,'const watchAsks=()=>{},askSection=()=>null,hasAsks=()=>false;').replace(/import \{ askFor \} from '.\/ask-model.js';/,'const askFor=()=>null;').replace(/import \{ watchReports[^}]*\} from '.\/session-reports.js';/,'const watchReports=()=>{},reportsSection=()=>null;').replace(/import \{watchRunnerFeed,runnerSection\} from '\.\/runner-feed\.js';/,'const watchRunnerFeed=()=>{},runnerSection=()=>null;')
     .replace(/import .* from '.\/alert-inbox.js';/,'const workspaceAlertsRow=()=>null,hasWorkspaceAlerts=()=>false,openInbox=()=>{};').replace(/import .* from '.\/alert-arrivals.js';/,"const startAlertArrivals=()=>()=>{},alertArrivalLayer=()=>[],alertCardSignature=()=>'';")
     .replace(/import \{ panePet \} from '.\/pets.js';/,'const panePet=()=>null;')
     .replace(/import \{ paneUsage \} from '.\/session-usage.js';/,'const paneUsage=()=>null;').replace(/import \{ paneWork, paneWorkChip \} from '.\/pane-work.js';/,'const paneWork=()=>null,paneWorkChip=()=>null;')

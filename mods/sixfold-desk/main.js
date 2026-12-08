@@ -41,6 +41,10 @@ import {watchMic,paneMic,paneMicChip,MIC_KEY} from './mic.js';
 import {subscribeLiveEvents} from './live-events.js';
 import {createRetainedCards} from './retained-cards.js';
 import {createPoll,changeGate} from './poll.js';
+import {watchRunnerFeed,runnerSection} from './runner-feed.js';
+
+const isSlimV2=()=>typeof settings==='function'?settings()?.slimV2!==false:true;
+const linkMargin=()=>isSlimV2()?7:48;
 
 const FEED_STALE_MS=5000;
 const FEED_VERIFY_MS=30000;
@@ -101,7 +105,7 @@ function departureGap(event, next, waiting) {
 // Right margin kept beside the computer and workspace lists alike: message curves
 // and computer links draw in it, so both lists end on the same line. It stays the
 // same at every sidebar width and equals the task panel's PANEL_FLOW.gutter.
-const LINK_MARGIN = 48;
+const LINK_MARGIN = 48; // classic sidebar default; SLIM_V2 uses linkMargin()
 // Computer rows match the workspace header rows now that they hold one status line.
 const COMPUTER_ROW = 36;
 
@@ -226,10 +230,17 @@ export default class SixfoldDesk extends View {
     this.refreshPanelPreferences=()=>fileReceiver.enqueue(panelPreferences);
     this.refreshPanelNavigation=()=>fileReceiver.enqueue(panelNavigation);
     this.classicCards=createRetainedCards(cx);
+    const slim=isSlimV2();
     this.panelState={feed:null,status:'missing'};
     this.panelEvents=null;
     this.panelReducedMotion=null;
     this.panelTrackingActive=false;
+    this.fileSubscriptions=[];
+    this.asks=[];
+    this.sessionReports=[];
+    this.fileBadges={};
+    this.runnerRuns=[];
+    if(!slim){
     this.repoActivity=createRepositoryController({after:(ms,fn)=>cx.timer.after(ms,fn),notify:()=>this.invalidateSidebar(),
       visible:()=>this.sidebarVisible!==false&&window()?.visible!==false,
       motion:()=>this.panelTrackingActive&&motionEnabled(shared)&&this.panelState?.feed?.reduced_motion!==true});
@@ -316,6 +327,18 @@ export default class SixfoldDesk extends View {
     watchAsks(this, cx);
     this.syncCardActivity=()=>{const active=this.sidebarVisible;this.setAsksActive?.(active);};
     this.syncCardActivity();
+    }else{
+      if(shared(PANE_STATUS_KEY)!=null)setShared(PANE_STATUS_KEY,null);
+      this.feedHealth=createPoll(cx,{every:FEED_STALE_MS,spawn:false,
+        visible:()=>this.sidebarVisible!==false&&window()?.visible!==false,
+        job:()=>{fileReceiver.recoverStale?.(FEED_STALE_MS);}});
+      this.projectDocs=null;
+      watchDocs(this,cx);
+      this.alerts=[];
+      watchAlerts(this,cx);
+      startAlertArrivals(this,cx);
+      watchRunnerFeed(this,cx);
+    }
     // File notifications start a small number of finite native transitions.
     // No frame-by-frame JavaScript animation or old-message replay on reload.
     this.previousEvents = null;
@@ -344,6 +367,7 @@ export default class SixfoldDesk extends View {
           }
           if(Array.isArray(file.pins?.spaces))this.workspacePins=file.pins;
           if(object(file.computers))this.computers=file.computers;
+          if(isSlimV2()){this.workflowNodes=[];this.workflowEvents=[];this.messageEvents=[];this.sidebarNotices=[];this.messageSnapshot=snapshot;cx.notify();return;}
           const notices=Array.isArray(file.notices?.notices)?file.notices.notices:this.sidebarNotices;
           const addresses = new Set(terminals().map(item => item.address));
           const workflow=file.workflow||{nodes:this.workflowNodes,events:this.workflowEvents};
@@ -379,7 +403,8 @@ export default class SixfoldDesk extends View {
       });
     };
     this.refreshLegacy=refresh;
-    watchSidebarFiles(this,cx,`${appHome()}/data/sixfold`,refresh,{nativeMessages:typeof herdrNative.messageEvents==='function'});
+    watchSidebarFiles(this,cx,`${appHome()}/data/sixfold`,refresh,{nativeMessages:slim?true:typeof herdrNative.messageEvents==='function'});
+    if(!slim){
     // The voice plugin's per-pane microphone state, shared so every pane header can draw its own badge.
     watchMic(this,cx,`${appHome()}/data/sixfold`,setShared);
     this.startLiveMessages=()=>{
@@ -403,7 +428,8 @@ export default class SixfoldDesk extends View {
         onChange:events=>fileReceiver.enqueue(this.deliverLiveMessages,events,{awaitDelivery:true}),
         onError:error=>{this.liveMessageError={...error,at:Date.now()};},intervalMs:1000});
     };
-    this.startLiveMessages();refresh(cx);
+    this.startLiveMessages();}
+    refresh(cx);
     // The slow dot on a computer link turns at the ends of its pipe. A native loop
     // overshot the ends, so the dot moves by transition and turns here, only while
     // some link is being worked on.
@@ -486,6 +512,7 @@ export default class SixfoldDesk extends View {
     // Kept on disk so a restart does not count the whole message log as unread. Runs when the
     // events, focus or finished agents change; the 5 s fallback covers reads due by time alone
     // (HANDLED_AFTER_MS) and another copy's write.
+    if(!slim){
     const readInputs=changeGate();
     this.readPoll=createPoll(cx,{every:1000,fallback:5000,
       visible:()=>{
@@ -563,6 +590,7 @@ export default class SixfoldDesk extends View {
         finally {voiceBusy=false;}
       });
     });
+    }
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -975,9 +1003,11 @@ export default class SixfoldDesk extends View {
       return lane ? { lane, gone: Boolean(lane.gone), partners: lane.link.machines.filter(other => other !== machine) } : null;
     };
     const laneOf = (from, to) => lanes.find(lane => !lane.gone && lane.link.machines.includes(from) && lane.link.machines.includes(to));
-    // Link lanes sit in a fixed right margin of the computer list (LINK_MARGIN), drawn
+    const slim=isSlimV2();
+    const gutter=linkMargin();
+    // Link lanes sit in a fixed right margin of the computer list (gutter), drawn
     // over it: rows keep their width whether or not a link shows. Offsets are from the right.
-    const laneRight = slot => Math.max(8,LINK_MARGIN-28-slot*4);
+    const laneRight = slot => Math.max(8,gutter-28-slot*4);
     const coveredComputerPair=(a,b)=>{
       const first=taskComputerRecord(taskPanel?.feed,a),second=taskComputerRecord(taskPanel?.feed,b);
       return Boolean(first&&second&&taskPanel.feed.spaces.some(space=>space.share&&
@@ -1133,7 +1163,7 @@ export default class SixfoldDesk extends View {
         .when(Number.isInteger(count)&&count>0,e=>e.child(div().text_size(9).font_normal().child(String(count))));
       // The header's own press starts a drag; a press on the button belongs to the finder.
       return div().flex_none().on_mouse_down('left',(_e,cx)=>cx.stop_propagation()).on_mouse_up('left',(_e,cx)=>cx.stop_propagation())
-        .child(docsFinder(this,s,trigger,t,{leadingGap:LINK_MARGIN+14,notify:cx=>this.invalidateSidebar?this.invalidateSidebar():cx?.notify?.()}));
+        .child(docsFinder(this,s,trigger,t,{leadingGap:gutter+14,notify:cx=>this.invalidateSidebar?this.invalidateSidebar():cx?.notify?.()}));
     };
     this.classicCards?.begin();
     const spaceRows=groups.map(({s,members})=>{
@@ -1192,7 +1222,7 @@ export default class SixfoldDesk extends View {
         .bg(tone+'1F').border(1).border_color(tone+'5C').text_color(tone).text_size(10).font_normal().tooltip(label)
         .child(svg(`mods/sixfold-desk/icons/${icon}.svg`).size(11).flex_none())
         .child(div().min_w(0).truncate().child(label));
-      return v_flex().id(`sf-space-${s.id}`).relative().min_w(0).ml(7).mr(LINK_MARGIN).mb(12).flex_none().rounded(6).border(1).border_color(feedTone|| (workspacePinned(s,this.workspacePins)?t.accent:t.border))
+      return v_flex().id(`sf-space-${s.id}`).relative().min_w(0).ml(7).mr(gutter).mb(12).flex_none().rounded(6).border(1).border_color(feedTone|| (workspacePinned(s,this.workspacePins)?t.accent:t.border))
       .when(lit,e=>e.bg(collab+'1A')).when(Boolean(feedTone),e=>e.bg(feedTone+'1A'))
       // ⑩ The box's size, for the flow drawn along its border.
       .on_size_change((size,cx)=>{const zoom=settings().zoom||1,w=size.width/zoom,h=size.height/zoom,prev=this.boxSizes?.[s.id];if(!prev||Math.abs(prev.w-w)>0.5||Math.abs(prev.h-h)>0.5){this.boxSizes={...this.boxSizes,[s.id]:{w,h}};this.invalidateSidebar?this.invalidateSidebar():cx.notify();}})
@@ -1340,14 +1370,14 @@ export default class SixfoldDesk extends View {
     const unplacedAsks=(this.asks??[]).filter(card=>!placedAsks.has(card.id));
     // New-alert arrivals: a popup on the card's spot, then a pixel block steps into its badge.
     const arrivalCards=[];{let top=0;groups.forEach(({s},i)=>{arrivalCards.push({s,top,extra:extraHeight(s),merged:mergedAlerts(s),width:this.boxSizes?.[s.id]?.w||0});top+=taskEntries[i].height+12;});}
-    const arrivalViews=alertArrivalLayer(this,cx,{cards:arrivalCards,motion:arrivalMotion,t,right:LINK_MARGIN+4});
+    const arrivalViews=alertArrivalLayer(this,cx,{cards:arrivalCards,motion:arrivalMotion,t,right:gutter+4});
     const workspaceTree=v_flex().relative().flex_none().children(spaceRows)
       .when(Boolean(taskPanel?.feed),e=>e.child(taskPanel.hostFlows(taskEntries,
-        taskComputerAnchors(taskPanel.feed,activeComputers,this.computerBlockHeight??(activeComputers.length*39+3),(this.spaceSectionHeight??31)+repoBlockHeight),LINK_MARGIN)))
+        taskComputerAnchors(taskPanel.feed,activeComputers,this.computerBlockHeight??(activeComputers.length*39+3),(this.spaceSectionHeight??31)+repoBlockHeight),gutter)))
       .children(paths.filter(flow => positions[flow.source] !== undefined && positions[flow.target] !== undefined).map(flow => {
         const from=positions[flow.source], to=positions[flow.target];
         return pipeline({id:flow.id,width:8+(flow.lane%2)*6,inset:6,from,to,color:workspaceFlowColor(flow),phase:flow.phase,packets:flow.packets,motion:flow.kind==='delegate'?motion:arrivalMotion,unit:1/(Number(settings()?.zoom)||1)})
-          .right(LINK_MARGIN-18-(flow.lane%2)*6);
+          .right(gutter-18-(flow.lane%2)*6);
       }))
       // The far end is on another computer: run the pipe up to the top of this list,
       // just under the computer rows (the far computer's row is marked there).
@@ -1355,12 +1385,13 @@ export default class SixfoldDesk extends View {
         const outgoing = positions[route.source] !== undefined;
         const row = outgoing ? positions[route.source] : positions[route.target];
         return pipeline({id:`${route.id}-hop`,width:8+(route.lane%2)*6,inset:6,from:outgoing?row:0,to:outgoing?0:row,color:workspaceFlowColor(route),phase:route.phase,packets:route.packets,motion:route.kind==='delegate'?motion:arrivalMotion,unit:1/(Number(settings()?.zoom)||1)})
-          .right(LINK_MARGIN-18-(route.lane%2)*6);
+          .right(gutter-18-(route.lane%2)*6);
       }))
       .children(arrivalViews)
       .children(askTabs)
-      .when(Boolean(repoGraph),e=>e.child(repositorySection(repoGraph,t,{div,h_flex,v_flex},{gutter:LINK_MARGIN}))
-        .child(repositoryFlowLayer(repoGraph,{agents:repoHost.anchors,repos:repoRows.anchors,height:repoHost.height+repoRows.height},this.repoActivity?.state,t,{div},{gutter:LINK_MARGIN})));
+      .when(Boolean(repoGraph),e=>e.child(repositorySection(repoGraph,t,{div,h_flex,v_flex},{gutter:gutter}))
+        .child(repositoryFlowLayer(repoGraph,{agents:repoHost.anchors,repos:repoRows.anchors,height:repoHost.height+repoRows.height},this.repoActivity?.state,t,{div},{gutter:gutter})));
+    const runnerView=slim?runnerSection(this.runnerRuns,t,this.lang()):null;
     return v_flex().id('sixfold-sidebar').size_full().bg(t.chrome).text_color(t.foreground)
       // Width only matters to the task panel's breakpoints; between them the
       // flex layout resizes the cards without a redraw.
@@ -1368,12 +1399,16 @@ export default class SixfoldDesk extends View {
       .on_mouse_up('left',(_e,cx)=>{
         if(this.dragSpace){this.dragSpace=null;this.overSpace=null;cx.notify();}
       })
-      .child(v_flex().id('sf-top-chrome').h(52).flex_none().border_b(1).border_color(t.border)
-        .child(h_flex().h(30).flex_none().pl(window()?.platform==='macos'?76:12).pr(10).items_center().gap(6)
+      .child(v_flex().id('sf-top-chrome').h(slim?36:52).flex_none().border_b(1).border_color(t.border)
+        .child(h_flex().h(slim?35:30).flex_none().pl(window()?.platform==='macos'?76:12).pr(10).items_center().gap(6)
           .child(div().flex_1().min_w(0).truncate().font_bold().text_size(14).child('Herdr'))
           .child(h_flex().id('sf-header-counts').flex_none().gap(10).items_center().font_bold()
-            .children(['blocked','done','working'].map(s => this.badge(s,String(total[s]),t,12)))))
-        .child(h_flex().h(20).flex_none().pl(10).pr(8).items_center().gap(4)
+            .children(['blocked','done','working'].map(s => this.badge(s,String(total[s]),t,12))))
+          .when(slim,e=>e.child(div().id('sf-language').px(5).py(1).rounded(4).text_size(10).text_color(t.dim)
+            .cursor_pointer().hover(s=>s.bg(t.hover).text_color(t.foreground))
+            .on_click(()=>run('sixfold-desk.language'))
+            .child(w.language))))
+        .when(!slim,e=>e.child(h_flex().h(20).flex_none().pl(10).pr(8).items_center().gap(4)
           .when(Boolean(this.panelState?.feed),e=>e.child(div().id('sf-tracking').px(5).py(1).rounded(4).text_size(10).text_color(taskPanel?t.muted:t.dim)
             .cursor_pointer().hover(s=>s.bg(t.hover).text_color(t.foreground))
             .on_click(()=>setShared('sixfold.panel.enabled',!this.panelTrackingActive))
@@ -1386,15 +1421,15 @@ export default class SixfoldDesk extends View {
           .child(div().id('sf-language').px(5).py(1).rounded(4).text_size(10).text_color(t.dim)
             .cursor_pointer().hover(s=>s.bg(t.hover).text_color(t.foreground))
             .on_click(()=>run('sixfold-desk.language'))
-            .child(w.language))))
+            .child(w.language)))))
       .child(v_flex().id('sf-scroll').flex_1().min_h(0).overflow_y_scroll()
         .child(computerSection)
-        .child(v_flex().relative().flex_none().pl(7).pr(LINK_MARGIN).pb(6).gap(3).children(computerRows)
+        .child(v_flex().relative().flex_none().pl(7).pr(gutter).pb(6).gap(3).children(computerRows)
           .on_size_change((size,cx)=>{const h=size.height/(settings().zoom||1);if(Math.abs((this.computerBlockHeight??0)-h)>0.5){this.computerBlockHeight=h;this.invalidateSidebar?this.invalidateSidebar():cx.notify();}})
           // Computers joined now: right-angle 1px dashed pipes in the right margin, one lane
           // each, ending on the rows. A slow dim dot runs while they work together; a send
           // passes from its sender's row to its receiver's as a brighter packet.
-          .children(lanes.filter(lane=>!lane.link.machines.every((a,i,all)=>all.slice(i+1).every(b=>coveredComputerPair(a,b)))).flatMap(lane => {
+          .children(slim?[]:lanes.filter(lane=>!lane.link.machines.every((a,i,all)=>all.slice(i+1).every(b=>coveredComputerPair(a,b)))).flatMap(lane => {
             const rows = lane.link.machines.map(rowIndex).filter(index => index >= 0).sort((a, b) => a - b);
             if (rows.length < 2) return [];
             const right = laneRight(lane.slot), top = rowY(rows[0]), bottom = rowY(rows[rows.length - 1]);
@@ -1406,14 +1441,14 @@ export default class SixfoldDesk extends View {
               : `${lane.link.machines.map(m => this.computerLabel(m)).join(' ↔ ')}\n${this.lang()==='ko' ? '최근 5분 안 송수신' : 'Sent within the last 5 minutes'} · ${sendNote}`;
             const fade = el => el.opacity(lane.gone ? 0 : 1).when(motion, e => e.transition('opacity', 600));
             const parts = [fade(div().id(`sf-link-${lane.link.key}`).absolute().right(right).top(top).w(2).h(bottom - top).border_r(1).border_dashed().border_color(color).tooltip(tip))];
-            for (const row of rows) parts.push(fade(div().id(`sf-link-${lane.link.key}-${row}`).absolute().right(right).top(rowY(row)).w(LINK_MARGIN - right).h(2).border_t(1).border_dashed().border_color(color)));
+            for (const row of rows) parts.push(fade(div().id(`sf-link-${lane.link.key}-${row}`).absolute().right(right).top(rowY(row)).w(gutter - right).h(2).border_t(1).border_dashed().border_color(color)));
             // A pulse as wide as the 1px pipe, kept between its two ends, so it never sticks out.
             if (pulsing.has(lane.link.key) && bottom - top > LINK_PULSE) parts.push(div().id(`sf-link-flow-${lane.link.key}`).absolute().right(right).w(1).h(LINK_PULSE).bg(color)
               .top(this.linkFlowEnd ? bottom - LINK_PULSE + 1 : top).transition('top', { duration: LINK_FLOW_MS - 200, easing: 'linear' }));
             return parts;
           }))
           // One packet per send: a route merges same-way sends, each still moves on its own.
-          .children(remoteRoutes.flatMap(({ route, hop }) => {
+          .children(slim?[]:remoteRoutes.flatMap(({ route, hop }) => {
             if(coveredComputerPair(hop.from,hop.to))return [];
             const lane = laneOf(hop.from, hop.to), from = rowIndex(hop.from), to = rowIndex(hop.to);
             if (!lane || from < 0 || to < 0) return [];
@@ -1426,7 +1461,8 @@ export default class SixfoldDesk extends View {
                 .when(motion, el => el.transition('top', { duration: packet.travelMs ?? 1600, easing: 'linear' }));
             });
           })))
-        .when(Boolean(repoFlowView),e=>e.child(v_flex().id('sf-repo-flow').flex_none().pl(7).pr(LINK_MARGIN).pb(6).child(repoFlowView)
+        .when(Boolean(runnerView),e=>e.child(runnerView))
+        .when(!slim && Boolean(repoFlowView),e=>e.child(v_flex().id('sf-repo-flow').flex_none().pl(7).pr(gutter).pb(6).child(repoFlowView)
           .on_size_change((size,cx)=>{const h=size.height/(settings().zoom||1);if(Math.abs((this.repoFlowBlockHeight??0)-h)>0.5){this.repoFlowBlockHeight=h;this.invalidateSidebar?this.invalidateSidebar():cx.notify();}})))
         .child(section(`${discoveryOnly?selectedComputer.slice(10):this.computerLabel(selectedMachine)} · ${w.spaces}`)
           .on_size_change((size,cx)=>{const h=size.height/(settings().zoom||1);if(Math.abs((this.spaceSectionHeight??0)-h)>0.5){this.spaceSectionHeight=h;this.invalidateSidebar?this.invalidateSidebar():cx.notify();}})).child(workspaceTree)
@@ -1434,9 +1470,9 @@ export default class SixfoldDesk extends View {
           .child(div().text_size(11).text_color(t.muted).child(this.lang()==='ko'?(discoveryOnly?'등록 안 됨, 워크스페이스 없음':'워크스페이스 없음'):(discoveryOnly?'Unregistered, no workspaces':'No workspaces')))
           .when(discoveryOnly,row=>row.child(div().text_size(10).text_color(t.dim).child(this.lang()==='ko'?'설정 → Machines에서 SSH 컴퓨터를 등록하세요.':'Register an SSH computer in Settings → Machines.')))))
         )
-      .when(unplacedAsks.length>0, e=>e.child(askSection({asks:unplacedAsks,askErrors:this.askErrors},t,this.lang(),terminal=>{const p=panes().find(x=>x.terminal===terminal);return p?title(p):(terminal||'');})))
+      .when(!slim && unplacedAsks.length>0, e=>e.child(askSection({asks:unplacedAsks,askErrors:this.askErrors},t,this.lang(),terminal=>{const p=panes().find(x=>x.terminal===terminal);return p?title(p):(terminal||'');})))
       // Footer session-reports and alerts sections removed (2026-12-07): per-space cards & inbox popovers carry alerts.
-      .when(routes.length>0,e=>e.child(v_flex().id('sf-transient-flows').flex_none().px(10).py(6).gap(3).bg(t.surface).border_t(1).border_color(t.border)
+      .when(!slim && routes.length>0,e=>e.child(v_flex().id('sf-transient-flows').flex_none().px(10).py(6).gap(3).bg(t.surface).border_t(1).border_color(t.border)
         .children(routes.slice(0,2).map(flow=>h_flex().id(`sf-transfer-${flow.id}`).gap(5).items_center().text_size(10)
           .tooltip(`${label(flow.source)} → ${label(flow.target)} · ${this.lang()==='ko'?'전송 이벤트 · 읽음 확인 아님':'Send event, not a read receipt'}`)
           .child(div().flex_none().text_color(palette[flow.lane%palette.length]).font_bold().child(flow.phase==='arrived'?'✓':'→'))
@@ -1447,7 +1483,7 @@ export default class SixfoldDesk extends View {
         .when(routes.length>2,row=>row.child(div().text_size(9).text_color(t.muted).child(this.lang()==='ko'?`+${routes.length-2}개 경로 전송 중`:`+${routes.length-2} active routes`)))
         .when((this.skippedFlows||0)>0,row=>row.child(div().id('sf-transfer-skipped').text_size(9).text_color(t.muted)
           .child(this.lang()==='ko'?`밀린 전송 ${this.skippedFlows}건은 효과 없이 건너뜀`:`${this.skippedFlows} queued sends skipped`)))))
-      .when(this.sidebarNotices.length>0,e=>e.child(v_flex().id('sf-sidebar-notices').flex_none().px(10).py(6).gap(3).border_t(1).border_color(t.border)
+      .when(!slim && this.sidebarNotices.length>0,e=>e.child(v_flex().id('sf-sidebar-notices').flex_none().px(10).py(6).gap(3).border_t(1).border_color(t.border)
         .children(this.sidebarNotices.map(item=>div().id(`sf-notice-${item.id}`).text_size(10).truncate()
           .when(Boolean(item.tooltip),row=>row.tooltip(item.tooltip))
           .text_color(item.tone==='blocked'?t.blocked:item.tone==='working'?t.working:t.muted).child(item.text)))))

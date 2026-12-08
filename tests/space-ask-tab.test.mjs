@@ -31,7 +31,7 @@ test('a space tab opens one oldest-first queue of its asking panes; requests it 
   const path=()=>new Proxy({},{get:(_t,key)=>key==='build'?()=>[]:()=>path()});
   globalThis.__spaceAskTab={View:class{},div:element,svg:element,image:element,h_flex:element,v_flex:element,
     PathBuilder:{stroke:path},Input:{new:element},InputState:{new:()=>({on(){},value(){return '';}})},Popover:{new:element},
-    props:()=>({role:'sidebar'}),theme:()=>theme,window:()=>({platform:'windows',visible:true}),layout:()=>({}),settings:()=>({zoom:1}),
+    props:()=>({role:'sidebar'}),theme:()=>theme,window:()=>({platform:'windows',visible:true}),layout:()=>({}),settings:()=>({zoom:1,slimV2:false}),
     shared:key=>store.get(key),setShared:(key,value)=>store.set(key,value),spaces:()=>native,panes:()=>[],agents:()=>[],terminals:()=>[],
     focused:()=>({space:'sp-local',tab:'tab-local'}),machines:()=>[{name:null,layout:'ready'}],
     openOverlay:spec=>{overlays.push(spec);return 'overlay';},closeOverlay(){},
