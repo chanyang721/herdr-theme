@@ -58,4 +58,13 @@ export function sidebarNotices(list){
       tooltip:typeof n.tooltip==='string'?n.tooltip.slice(0,600):''}));
 }
 
+export function workspaceNameTooltip(space,summaries,lang){
+  if(!summaries||space.machine!=null||typeof space.id!=='string'||!Object.hasOwn(summaries,space.id))return space.name;
+  const {active,attention,finished,unknown,updated_at}=summaries[space.id];
+  const line=lang==='en'
+    ? `Recorded snapshot · ${updated_at??'Time unknown'} · Active ${active} · Attention ${attention} · Finished ${finished} · Unknown ${unknown}`
+    : `기록된 스냅샷 · ${updated_at??'시각 미상'} · 진행 중 ${active} · 확인 필요 ${attention} · 완료 ${finished} · 상태 미상 ${unknown}`;
+  return `${space.name}\n${line}`;
+}
+
 export { setFallbackSpace } from './alert-model.js';
