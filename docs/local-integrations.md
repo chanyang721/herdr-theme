@@ -2,9 +2,10 @@
 
 The theme reads optional files under the app home's `data/sixfold/` directory.
 An external tool owns these files and their policy. Missing inputs quietly hide
-the corresponding display. Invalid updates keep the last valid display until
-a valid snapshot or confirmed deletion arrives. No tool is discovered or installed by
-the theme, and there is no fallback to another application's data directory.
+the corresponding display. Unless noted below, invalid updates keep the last
+valid display until a valid snapshot or confirmed deletion arrives. The theme
+does not discover or install tools or fall back to another application's data
+directory.
 
 ## Cards and a configured command
 
@@ -100,6 +101,41 @@ sidebar task panel described in the [feed contract](panel-feed.md). The theme
 installs the consumer; the producer and its automation are configured separately.
 External tools can also publish ordinary review documents beneath
 `local-views/reviews/` and expose them through their own view metadata.
+
+## Workspace summaries
+
+Set `workspace_summaries` to the boolean `true` in `site.local.json` to enable
+one subscription to `workspace-summaries.json` in the slim or classic sidebar.
+The workspace name tooltip then adds a recorded snapshot line in Korean or
+English. This display is independent of the task feed and adds no polling.
+
+```json
+{
+  "v": 1,
+  "spaces": [
+    {
+      "id": "demo-space",
+      "work_summary": {
+        "state": "ready",
+        "actionable": false,
+        "counts": { "active": 2, "attention": 1, "finished": 3, "unknown": 0 },
+        "updated_at": "2026-01-01T12:00:00Z"
+      }
+    }
+  ]
+}
+```
+
+Each file replaces the previous snapshot. Include at most 64 spaces. Use the
+exact local workspace ID (1–160 characters without whitespace or control
+characters). Names and remote workspaces never match. Only `ready` summaries
+with `actionable` set to `false` are shown. All four counts must be nonnegative
+safe integers. Use an ISO UTC timestamp ending in `Z` with up to nine fractional
+digits, or `null` for an unknown recording time.
+
+A missing, invalid or duplicate entry leaves that workspace's name alone.
+A missing, invalid or oversized file clears all summaries. Removing or
+disabling the setting, or losing a valid site file, also stops the subscription.
 
 ## Extension points
 

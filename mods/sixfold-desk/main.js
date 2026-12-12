@@ -2,7 +2,7 @@ import { View, div, svg, image } from 'gpui-kit';
 import { h_flex, v_flex } from 'gpui-base';
 import * as herdrNative from 'herdr';
 import { agents, panes, spaces, terminals, focused, props, theme, run, shared, setShared, setAgentOrder, nextCommand, exec, window, layout, readTextFile, writeTextFile, appHome, openOverlay, settings } from 'herdr';
-import { WORDS, counts, title, cycle, priority, readThrough, unreadCount, sidebarNotices, setFallbackSpace } from './model.js';
+import { WORDS, counts, title, cycle, priority, readThrough, unreadCount, sidebarNotices, workspaceNameTooltip, setFallbackSpace } from './model.js';
 
 import { computerActive, computerHub, computerKind, computerSlots, computerStatus, computerAlert, tailscaleStatus, workspaceIdentity, workspaceLocal, workspacePinned } from './sidebar-identity.js';
 
@@ -818,7 +818,8 @@ export default class SixfoldDesk extends View {
 
   render(cx) {
     const t = theme();
-    const w = WORDS[this.lang()];
+    const lang = this.lang();
+    const w = WORDS[lang];
     const role = props()?.role;
     // One pane's cards in a popup (asks.js). It needs none of the layout work below.
     if (role === 'ask') return askPopup(this, t, this.lang(), cx);
@@ -1165,13 +1166,14 @@ export default class SixfoldDesk extends View {
     this.classicCards?.begin();
     const spaceRows=groups.map(({s,members})=>{
       const task=taskPanel?.taskFor(s),taskBody=taskPanel?.bodyFor(s);
+      const nameTooltip=workspaceNameTooltip(s,this.sidebarFiles?.workspaceSummaries,lang);
       const partner=partnersOf(s),mark=spaceLink(s);
       const badgeKey=`${s.machine??''}|${String(s.id).split('/').pop()}`;
       const key=JSON.stringify([s,members,task?.id,Boolean(taskBody),Boolean(task?.slack||task?.work),task?.memory,task?.share,task?.role_group,task?.agents.map(agent=>[agent.id,agent.status,agent.closing]),taskPanel?.names&&[...taskPanel.names],taskPanel?.feed?.links,taskPanel?panelWidthClass(taskPanel.panelWidth):0,t,w,motion,partner,mark,comets.comets.get(groupKey(partner?.group.name??mark?.lane.link.name)),
         this.boxSizes?.[s.id],partner?.partners.includes(this.hoverComputer)||false,this.dragSpace,this.overSpace,
         this.workspaceIcons[s.id]||this.workspaceIcons[s.name],workspaceColor(s),workspacePinned(s,this.workspacePins),
         this.fileBadges?.[badgeKey],alertCardSignature(s.name,arrivalMotion),shared('sixfold.workspace.badges')?.[badgeKey],this.projectDocs?.spaces?.[s.id]||this.projectDocs?.spaces?.[s.name],
-        docsFinderSignature(this,s.id),
+        docsFinderSignature(this,s.id),nameTooltip,
         members.map(p=>[unseen(p.terminal),endpoint(p.terminal),routeColor(p.terminal),askFor(this.asks,p.terminal),
           sessionChildren(this.workflowNodes,p.terminal,true),this.expandedAgents.has(p.terminal),list.find(a=>a.address===p.terminal)?.program])]);
       const build=()=>{ const mark=spaceLink(s);
@@ -1254,7 +1256,7 @@ export default class SixfoldDesk extends View {
         .when(workspacePinned(s,this.workspacePins),e=>e.child(div().id(`sf-pinned-${s.id}`).w(14).flex_none()
           .tooltip(this.lang()==='ko'?'고정 워크스페이스 · workspace-pins.local.json':'Pinned workspace · workspace-pins.local.json')
           .child(svg('mods/sixfold-desk/icons/pin.svg').size(12).text_color(t.accent))))
-        .child(div().id(`sf-space-name-${s.id}`).flex_1().min_w(TITLE_MIN).truncate().text_color(s.active?t.foreground:t.muted).tooltip(s.name).child(s.name))
+        .child(div().id(`sf-space-name-${s.id}`).flex_1().min_w(TITLE_MIN).truncate().text_color(s.active?t.foreground:t.muted).tooltip(nameTooltip).child(s.name))
         .when(Boolean(task?.role_group),e=>e.child(div().id(`sf-space-role-${s.id}`).min_w(0).max_w(roleMax).truncate()
           .px(4).rounded(3).border(1).border_color(t.accent).text_size(9).font_normal().text_color(t.accent)
           .tooltip(task.role_group.label).accessibility_label(task.role_group.label).child(task.role_group.label)))
