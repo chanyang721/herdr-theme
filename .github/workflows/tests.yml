@@ -2,6 +2,7 @@ name: Theme checks
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -31,19 +32,40 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
-      CARGO_BUILD_JOBS: '1'
+      CARGO_BUILD_JOBS: '2'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        id: toolchain
         with:
           components: rustfmt
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - name: Identify the runner image
+        id: image
+        shell: bash
+        run: echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
+      # Dependencies only, and exact matches only: a new toolchain, platform or
+      # manifest starts clean, and the local crate is always compiled again.
+      - name: Restore compiled dependencies
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          key: rust-deps-v1-${{ matrix.os }}-${{ steps.image.outputs.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            rust/target/debug/.fingerprint
+            rust/target/debug/build
+            rust/target/debug/deps
+            rust/target/release/.fingerprint
+            rust/target/release/build
+            rust/target/release/deps
       - name: Run native translations of the original behavior tests
-        run: cargo test --manifest-path rust/Cargo.toml --locked --jobs 1 --no-fail-fast -- --test-threads=1
-      - run: cargo build --manifest-path rust/Cargo.toml --locked --release --bin herdr-theme --jobs 1
+        run: cargo test --manifest-path rust/Cargo.toml --locked --jobs 2 --no-fail-fast -- --test-threads=1
+      - run: cargo build --manifest-path rust/Cargo.toml --locked --release --bin herdr-theme --jobs 2
       - name: Run the original macOS voice installation cases through the native CLI
         if: runner.os == 'macOS'
         run: node --test voice/tests/native-install.test.mjs
@@ -63,6 +85,26 @@ jobs:
             artifacts/native.tar.gz
             artifacts/native.tar.gz.sha256
           if-no-files-found: error
+      - name: Drop local crate outputs before caching
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo clean --manifest-path rust/Cargo.toml --locked -p herdr-theme
+          cargo clean --manifest-path rust/Cargo.toml --locked -p herdr-theme --release
+      - name: Save compiled dependencies
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            rust/target/debug/.fingerprint
+            rust/target/debug/build
+            rust/target/debug/deps
+            rust/target/release/.fingerprint
+            rust/target/release/build
+            rust/target/release/deps
 
   # Preserve the required contexts and fail closed on any native matrix failure.
   python:
