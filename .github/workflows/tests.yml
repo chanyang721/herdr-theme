@@ -25,10 +25,17 @@ jobs:
       - run: node --check mods/sixfold-new-space/main.js
 
   rust:
+    name: rust (${{ matrix.os }}${{ matrix.lane == 'test' && ', test' || '' }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
+        lane: [standard]
+        # Intel tests plus release build overrun ten minutes in one job, so
+        # its tests run beside the standard lane, which builds and packages.
+        include:
+          - os: macos-15-intel
+            lane: test
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -53,7 +60,7 @@ jobs:
         id: cache
         uses: actions/cache/restore@v4
         with:
-          key: rust-deps-v1-${{ matrix.os }}-${{ steps.image.outputs.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: rust-deps-v1-${{ matrix.os }}-${{ matrix.lane }}-${{ steps.image.outputs.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -64,21 +71,26 @@ jobs:
             rust/target/release/build
             rust/target/release/deps
       - name: Run native translations of the original behavior tests
+        if: matrix.os != 'macos-15-intel' || matrix.lane == 'test'
         run: cargo test --manifest-path rust/Cargo.toml --locked --jobs 2 --no-fail-fast -- --test-threads=1
       - run: cargo build --manifest-path rust/Cargo.toml --locked --release --bin herdr-theme --jobs 2
+        if: matrix.lane == 'standard'
       - name: Run the original macOS voice installation cases through the native CLI
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.lane == 'standard'
         run: node --test voice/tests/native-install.test.mjs
         env:
           HERDR_THEME_BIN: ${{ github.workspace }}/rust/target/release/herdr-theme
       - run: node scripts/check-native.mjs
+        if: matrix.lane == 'standard'
       - name: Package the tested native executable and provenance
+        if: matrix.lane == 'standard'
         shell: bash
         run: |
           binary=rust/target/release/herdr-theme
           if [ "$RUNNER_OS" = Windows ]; then binary="$binary.exe"; fi
           node scripts/package-native.mjs --binary "$binary" --out artifacts/native-dist --archive artifacts/native.tar.gz
       - uses: actions/upload-artifact@v4
+        if: matrix.lane == 'standard'
         with:
           name: native-executable-${{ matrix.os }}
           path: |
