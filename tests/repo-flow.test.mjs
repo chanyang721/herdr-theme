@@ -243,7 +243,7 @@ process.stdout.write(JSON.stringify(out));
 `;
 
 test('event fields stay own-only even when Object.prototype is globally polluted (isolated child process)',()=>{
-  const child=spawnSync(process.execPath,['--input-type=module','-e',pollutedProbe],{encoding:'utf8',timeout:15000,
+  const child=spawnSync(process.execPath,['--input-type=module','-e',pollutedProbe],{windowsHide:true,encoding:'utf8',timeout:15000,
     env:{...process.env,REPO_FLOW_URL:new URL('../mods/sixfold-desk/repo-flow.js',import.meta.url).href}});
   assert.equal(child.status,0,child.stderr||String(child.error));
   const out=JSON.parse(child.stdout);

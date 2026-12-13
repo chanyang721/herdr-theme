@@ -30,7 +30,7 @@ test('hub: explicit id or Hub role name on that computer only; ambiguous or miss
 });
 
 test('keys: cmd-ctrl-1..9 map to numbered computer commands and keep every existing key', () => {
-  const now=JSON.parse(execFileSync('git',['show','HEAD:keys.json'],{cwd:new URL('..',import.meta.url),encoding:'utf8'}).toString());
+  const now=JSON.parse(execFileSync('git',['show','HEAD:keys.json'],{windowsHide:true,cwd:new URL('..',import.meta.url),encoding:'utf8'}).toString());
   return readFile(new URL('../keys.json',import.meta.url),'utf8').then(text=>{
     const keys=JSON.parse(text), layout=keys['layout:sixfold'];
     for(let i=1;i<=9;i++)assert.equal(layout[`cmd-ctrl-${i}`],`sixfold-desk.computer-${i}`);

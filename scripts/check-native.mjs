@@ -1,7 +1,7 @@
 // Verify the release source/bundle has no theme-owned interpreter entry points.
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-const files=execFileSync('git',['ls-files','-z'],{encoding:'utf8'}).split('\0').filter(Boolean);
+const files=execFileSync('git',['ls-files','-z'],{windowsHide:true,encoding:'utf8'}).split('\0').filter(Boolean);
 // Documentation asset generation is not installed or packaged as a runtime entry
 // point. Keep this exact-path exception narrow; other Python remains forbidden.
 const documentationTools=new Set(['scripts/media/build_readme_walkthrough.py']);

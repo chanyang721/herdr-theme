@@ -9,14 +9,14 @@ const checker=fileURLToPath(new URL('../scripts/check-native.mjs',import.meta.ur
 function check(files){
   const cwd=mkdtempSync(path.join(tmpdir(),'native-inventory-'));
   try{
-    execFileSync('git',['init','--quiet'],{cwd});
+    execFileSync('git',['init','--quiet'],{windowsHide:true,cwd});
     for(const [name,text] of Object.entries(files)){
       const target=path.join(cwd,name);
       mkdirSync(path.dirname(target),{recursive:true});
       writeFileSync(target,text);
     }
-    execFileSync('git',['add','.'],{cwd});
-    return spawnSync(process.execPath,[checker],{cwd,encoding:'utf8'});
+    execFileSync('git',['add','.'],{windowsHide:true,cwd});
+    return spawnSync(process.execPath,[checker],{windowsHide:true,cwd,encoding:'utf8'});
   }finally{rmSync(cwd,{recursive:true,force:true});}
 }
 test('native inventory permits only the documentation walkthrough generator',()=>{

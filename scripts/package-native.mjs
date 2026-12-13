@@ -7,9 +7,9 @@ const args=process.argv.slice(2);
 const option=name=>args[args.indexOf(name)+1];
 if(!args.includes('--binary')||!args.includes('--out'))throw Error('--binary and --out are required');
 const binary=path.resolve(option('--binary')),out=path.resolve(option('--out'));
-const commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+const commit=execFileSync('git',['rev-parse','HEAD'],{windowsHide:true,encoding:'utf8'}).trim();
 if(!/^[a-f0-9]{40}$/.test(commit))throw Error('Full source commit required');
-execFileSync('git',['diff','--exit-code','HEAD'],{stdio:'pipe'});
+execFileSync('git',['diff','--exit-code','HEAD'],{windowsHide:true,stdio:'pipe'});
 fs.mkdirSync(out,{recursive:true});
 const files=[];
 function copy(source,relative){
@@ -28,7 +28,7 @@ for(const [source,relative] of [
   ['voice/tests/model-probe-assets.json','provenance/model-probe-assets.json'],
   ['voice/docs/manual-macos-acceptance.md','manual-macos-acceptance.md'],
 ])copy(source,relative);
-const receipt={schema:1,source_commit:commit,source_tree:execFileSync('git',['rev-parse','HEAD^{tree}'],{encoding:'utf8'}).trim(),platform:process.platform,architecture:process.arch,rustc:execFileSync('rustc',['-vV'],{encoding:'utf8'}).trim(),files};
+const receipt={schema:1,source_commit:commit,source_tree:execFileSync('git',['rev-parse','HEAD^{tree}'],{windowsHide:true,encoding:'utf8'}).trim(),platform:process.platform,architecture:process.arch,rustc:execFileSync('rustc',['-vV'],{windowsHide:true,encoding:'utf8'}).trim(),files};
 fs.writeFileSync(path.join(out,'artifact-receipt.json'),JSON.stringify(receipt,null,2)+'\n',{flag:'wx'});
 if(args.includes('--archive')){
   const archive=path.resolve(option('--archive'));
@@ -36,7 +36,7 @@ if(args.includes('--archive')){
   // A tar preserves Unix execute bits through GitHub's surrounding artifact ZIP.
   // Git Bash's GNU tar interprets a Windows drive prefix as a remote host.
   const tar=process.platform==='win32'?path.join(process.env.SystemRoot||'C:\\Windows','System32','tar.exe'):'tar';
-  execFileSync(tar,['-czf',archive,'-C',out,'.']);
+  execFileSync(tar,['-czf',archive,'-C',out,'.'],{windowsHide:true});
   const digest=crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
   fs.writeFileSync(archive+'.sha256',`${digest}  ${path.basename(archive)}\n`,{flag:'wx'});
 }
