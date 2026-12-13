@@ -16,7 +16,7 @@ fn text(bytes: &[u8]) -> String {
 }
 fn command(name: &str, original: bool) -> Command {
     if original {
-        let mut c = Command::new(
+        let mut c = herdr_theme::common::command(
             std::env::var_os("HERDR_THEME_ORACLE_PYTHON")
                 .expect("external baseline Python required"),
         );
@@ -28,7 +28,7 @@ fn command(name: &str, original: bool) -> Command {
             .arg(scripts.join(format!("{name}.py")));
         c
     } else {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme"));
+        let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"));
         c.arg(name);
         c
     }
@@ -273,7 +273,7 @@ fn installed_pinned_javascript_routes_windows_unc_and_drive_homes() {
             "/fixture/app",
         ];
         let program = format!("const run = new Function('appHome','exec',{}); console.log(JSON.stringify({}.map(home=>run(()=>home,(...args)=>args))));", serde_json::to_string(&(adapted + "; return globalThis.value;")).unwrap(), serde_json::to_string(&homes).unwrap());
-        let out = Command::new("node")
+        let out = herdr_theme::common::command("node")
             .args(["-e", &program])
             .output()
             .unwrap();

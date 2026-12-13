@@ -1,7 +1,6 @@
 use herdr_theme::panel_feed::{snapshot, MAX_FEED_BYTES};
 use serde_json::{json, Value};
 use std::fs;
-use std::process::Command;
 
 fn feed() -> Value {
     json!({"v":1,"at":"2026-01-01T00:00:00Z","computers":[],"spaces":[],"links":[],"events":[]})
@@ -113,7 +112,7 @@ fn native_cli_reads_an_explicit_fixture_with_an_empty_search_path() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("panel.json");
     fs::write(&path, serde_json::to_vec(&feed()).unwrap()).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+    let output = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
         .args(["panel-feed", "--path"])
         .arg(&path)
         .env("HERDR_APP_HOME", directory.path().join("unused-home"))
@@ -132,7 +131,7 @@ fn native_cli_reads_an_explicit_fixture_with_an_empty_search_path() {
 #[test]
 fn native_cli_missing_snapshot_is_success_and_does_not_write() {
     let directory = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+    let output = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
         .arg("panel-feed")
         .env("HERDR_PANEL_FEED", directory.path().join("missing.json"))
         .output()
@@ -149,7 +148,7 @@ fn native_cli_reads_only_the_neutral_default_and_preserves_failure_states() {
     let directory = tempfile::tempdir().unwrap();
     let data = directory.path().join("data/sixfold");
     let read = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+        let output = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
             .arg("panel-feed")
             .env_remove("HERDR_PANEL_FEED")
             .env("HERDR_APP_HOME", directory.path())
@@ -190,7 +189,7 @@ fn native_cli_environment_override_selects_the_explicit_file() {
     expected["at"] = json!("2026-11-07T02:00:00Z");
     fs::write(&path, serde_json::to_vec(&expected).unwrap()).unwrap();
     let home = directory.path().join("unused-home");
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+    let output = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
         .arg("panel-feed")
         .env("HERDR_APP_HOME", &home)
         .env("HERDR_PANEL_FEED", &path)

@@ -62,7 +62,7 @@ impl Fixture {
             .env_remove("HC_TERMINAL_ID");
     }
     fn agent(&self, hc: Option<&str>, exit: &str) -> Output {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme"));
+        let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"));
         c.args([
             "agent-env",
             env!("CARGO_BIN_EXE_herdr-theme-test-fixture"),
@@ -105,7 +105,7 @@ fn workspace_api_retains_original_wait_beyond_thirty_seconds() {
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
-    let mut native = Command::new(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"));
+    let mut native = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"));
     f.configure(&mut native);
     native.env("PATH", &path).arg("workspace-api-contract");
     let start = std::time::Instant::now();
@@ -114,7 +114,7 @@ fn workspace_api_retains_original_wait_beyond_thirty_seconds() {
     let scripts = PathBuf::from(
         std::env::var_os("HERDR_THEME_ORACLE_SCRIPTS").expect("external Python baseline scripts"),
     );
-    let mut original = Command::new(
+    let mut original = herdr_theme::common::command(
         std::env::var_os("HERDR_THEME_ORACLE_PYTHON").expect("external Python executable"),
     );
     f.configure(&mut original);
@@ -169,7 +169,7 @@ fn test_launch_argv_really_clears_the_markers() {
         "0".into(),
     ])
     .unwrap();
-    let mut child = Command::new(&argv[0]);
+    let mut child = herdr_theme::common::command(&argv[0]);
     f.configure(&mut child);
     child.args(&argv[1..]);
     let out = child.output().unwrap();
@@ -192,7 +192,7 @@ fn empty_hc_marker_has_original_false_value_semantics() {
 #[test]
 fn structured_process_failure_has_json_stdout_exit_one_and_no_stderr() {
     let f = Fixture::new();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"));
+    let mut command = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"));
     command.arg("json-error-contract");
     f.configure(&mut command);
     let out = command.output().unwrap();
@@ -338,7 +338,7 @@ fn workflow_gui_collector_hides_its_actual_hc_child() {
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
     .unwrap();
-    let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme"));
+    let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"));
     fs::write(
         &f.schema,
         json!({"allowProcessContract":true,"allowWorkflowCore":true,"workflowCore":{"terminals":[]}}).to_string(),

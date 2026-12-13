@@ -305,7 +305,7 @@ fn agent_env(args: &[String]) -> Result<()> {
     if args.is_empty() {
         return usage("agent_env <program> [arguments]");
     }
-    let mut cmd = std::process::Command::new(&args[0]);
+    let mut cmd = crate::common::command(&args[0]);
     cmd.args(&args[1..]);
     for k in AGENT_MARKERS {
         cmd.env_remove(k);

@@ -49,7 +49,7 @@ impl Creation {
         }
     }
     fn command(&self) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme"));
+        let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"));
         c.env("HERDR_APP_HOME", &self.app)
             .env("HOME", self.root.join("home"))
             .env("USERPROFILE", self.root.join("home"))
@@ -188,7 +188,7 @@ fn test_presets_and_the_site_default_preset() {
 fn test_missing_positionals_are_usage_errors() {
     for args in [vec![], vec!["name"]] {
         let root = tempfile::tempdir().unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+        let out = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
             .arg("workspace")
             .args(&args)
             .env("HOME", root.path())

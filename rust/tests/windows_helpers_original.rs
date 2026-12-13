@@ -2,7 +2,7 @@
 //! the Python interpreter. Every file and lock belongs to a scratch directory.
 use herdr_theme::locking::FileLock;
 use serde_json::json;
-use std::{fs, process::Command};
+use std::fs;
 
 #[test]
 fn test_document_index_is_utf8_even_without_python_utf8_mode() {
@@ -17,7 +17,7 @@ fn test_document_index_is_utf8_even_without_python_utf8_mode() {
     }
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("index.json");
-    let child = Command::new(std::env::current_exe().unwrap())
+    let child = herdr_theme::common::command(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "test_document_index_is_utf8_even_without_python_utf8_mode",
@@ -65,7 +65,7 @@ fn test_lock_contends_across_processes_and_keeps_owner_readable() {
             .unwrap();
         FileLock::try_lock_exclusive(&file).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"owner\":\"test\"}");
-        let child = Command::new(std::env::current_exe().unwrap())
+        let child = herdr_theme::common::command(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "test_lock_contends_across_processes_and_keeps_owner_readable",

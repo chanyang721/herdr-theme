@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     time::{Duration, Instant},
 };
 fn put(path: &Path, bytes: impl AsRef<[u8]>) {
@@ -55,7 +55,7 @@ struct Running {
 impl Running {
     fn start(executable: &Path, control: PathBuf) -> Self {
         fs::create_dir_all(&control).unwrap();
-        let mut child = Command::new(executable)
+        let mut child = herdr_theme::common::command(executable)
             .args(["--exact", "running_native_helper_child", "--nocapture"])
             .env("HERDR_TEST_MAPPED_CONTROL", &control)
             .stdin(Stdio::null())

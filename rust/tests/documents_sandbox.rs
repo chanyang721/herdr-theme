@@ -127,7 +127,7 @@ fn test_layout_without_a_files_panel_installs_nothing() {
         "layouts/sixfold.json",
         r#"{"id":"main","content":{"tab":"active"}}"#,
     );
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+    let output = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
         .args(["install_preview", "--markdown-only"])
         .env("HERDR_APP_HOME", &app)
         .env("HOME", temp.path().join("home"))

@@ -2,11 +2,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Output};
 fn corpus() -> Value {
     serde_json::from_str(include_str!("fixtures/media-image-baseline.json")).unwrap()
 }
@@ -30,14 +26,14 @@ fn stdout(out: &Output) -> String {
 }
 fn invoke(source: &str, cache: &Path, original: Option<&str>) -> Output {
     let mut command = if let Some(code) = original {
-        let mut c = Command::new(
+        let mut c = herdr_theme::common::command(
             std::env::var_os("HERDR_THEME_ORACLE_PYTHON")
                 .expect("external baseline Python required"),
         );
         c.args(["-X", "utf8", "-c", code]);
         c
     } else {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme"));
+        let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"));
         c.arg("media_image");
         c
     };

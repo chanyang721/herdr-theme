@@ -199,7 +199,7 @@ fn execute_policy(
     if argv.is_empty() {
         return err("empty command");
     };
-    let mut c = Command::new(&argv[0]);
+    let mut c = crate::common::command(&argv[0]);
     c.args(&argv[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -208,11 +208,6 @@ fn execute_policy(
         c.env_remove("HC_TERMINAL_ID").env_remove("HC_SCOPE");
     }
     configure(&mut c);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x08000000);
-    }
     let mut child = c.spawn()?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();

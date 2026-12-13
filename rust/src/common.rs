@@ -114,12 +114,15 @@ pub fn atomic_text(path: impl AsRef<Path>, text: &str) -> Result<()> {
     temporary.persist(path)?;
     Ok(())
 }
-pub fn command(program: &str) -> Command {
+/// All unattended helpers share this constructor, including integration test workers.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut c = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(0x08000000);
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        c.creation_flags(CREATE_NO_WINDOW);
     }
     c
 }

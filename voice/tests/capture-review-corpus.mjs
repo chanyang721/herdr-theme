@@ -9,7 +9,7 @@ const baseline='8c5b71d2f1074bb5d1d831fa395617bf4ae2abc8';
 const args=process.argv.slice(2),option=n=>args.includes(n)?args[args.indexOf(n)+1]:null;
 const python=option('--python');assert(python,'--python must name an external CPython 3.12 environment with NumPy 2.3.0');
 const work=path.resolve(option('--workdir')||'.migration-oracle/voice-review-corpus');fs.mkdirSync(work,{recursive:true});
-const source=execFileSync('git',['show',`${baseline}:voice/voice_settings.py`]);fs.writeFileSync(path.join(work,'voice_settings.py'),source);
+const source=execFileSync('git',['show',`${baseline}:voice/voice_settings.py`],{windowsHide:true});fs.writeFileSync(path.join(work,'voice_settings.py'),source);
 const program=String.raw`
 import sys,json,struct,os
 import numpy as np

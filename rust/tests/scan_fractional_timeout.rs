@@ -2,7 +2,6 @@
 use serde_json::Value;
 use std::{
     fs,
-    process::Command,
     time::{Duration, Instant},
 };
 #[test]
@@ -17,7 +16,7 @@ fn fractional_scan_deadlines_and_error_json_match_the_untouched_original() {
         let timeout = case["timeout"].as_f64().unwrap();
         assert_eq!(timeout, case["subprocess_timeout"].as_f64().unwrap());
         let begin = Instant::now();
-        let out = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+        let out = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
             .args(["pinned_scan_insights", "--collector"])
             .arg(&collector)
             .arg("--store")

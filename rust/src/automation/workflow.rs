@@ -535,7 +535,7 @@ impl Collector {
     fn collect(&mut self) -> Result<Vec<Value>> {
         let at = now();
         if self.core.is_none() {
-            let mut process = command(&hc_program().to_string_lossy());
+            let mut process = command(hc_program());
             process.arg("connect");
             self.core = Some(super::workflow_core::Connection::start(process)?);
         }
@@ -621,7 +621,7 @@ where
     F: FnOnce(std::process::Command) -> Result<(i32, String, String)>,
 {
     let program = hc_program();
-    let mut process = command(&program.to_string_lossy());
+    let mut process = command(program);
     process.args(args);
     let (code, out, _) = run(process)?;
     let _ = code;

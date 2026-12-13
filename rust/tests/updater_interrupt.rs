@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, Instant},
 };
 fn put(path: &Path, body: &str) {
@@ -46,7 +46,7 @@ fn send_interrupt(
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
-        let mut child = Command::new(&binary)
+        let mut child = herdr_theme::common::command(&binary)
             .args(&args)
             .env("HERDR_APP_HOME", app)
             .stdout(fs::File::create(root.join("stdout")).unwrap())
@@ -74,15 +74,9 @@ fn send_interrupt(
     #[cfg(windows)]
     {
         let driver = root.join("driver.ps1");
-        let launcher = root.join("launcher.ps1");
         fs::write(
             &driver,
             include_str!("fixtures/console-interrupt-driver.ps1"),
-        )
-        .unwrap();
-        fs::write(
-            &launcher,
-            include_str!("fixtures/console-interrupt-launcher.ps1"),
         )
         .unwrap();
         let result = root.join("signal-result.json");
@@ -96,7 +90,6 @@ fn send_interrupt(
                 "Bypass",
                 "-File",
             ])
-            .arg(&launcher)
             .arg(&driver)
             .arg(&config)
             .output()

@@ -1,7 +1,7 @@
 //! Exact untouched argparse outcomes; no successful helper action is executed.
 use herdr_theme::documents::{arguments, common::*};
 use serde_json::Value;
-use std::{fs, process::Command};
+use std::fs;
 fn corpus() -> Value {
     serde_json::from_str(include_str!("fixtures/documents-argparse.json")).unwrap()
 }
@@ -62,7 +62,7 @@ fn original_help_and_usage_error_clis_match_exact_stdout_stderr_and_status() {
         } else {
             assert!(has(&checked.unwrap(), "--help"))
         }
-        let out = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+        let out = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
             .arg(command)
             .args(&args)
             .env("HERDR_APP_HOME", &app)

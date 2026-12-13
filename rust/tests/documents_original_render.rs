@@ -1,7 +1,7 @@
 //! Original render_html wrapper assertions with the original fake renderer's
 //! output, implemented by an explicitly enabled native subprocess fixture.
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf};
 struct Renderer {
     _temp: tempfile::TempDir,
     root: PathBuf,
@@ -35,7 +35,7 @@ impl Renderer {
         }
     }
     fn run(&self, width: &str) -> (i32, Value) {
-        let out = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+        let out = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
             .args(["render_html", "--doc"])
             .arg(&self.doc)
             .args(["--theme", "dark", "--width", width])

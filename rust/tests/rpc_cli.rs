@@ -78,7 +78,7 @@ impl Fixture {
             .stderr(Stdio::piped());
     }
     fn run(&self, name: &str) -> Output {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme"));
+        let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"));
         c.arg(name);
         self.configure(&mut c);
         c.output().unwrap()
@@ -94,7 +94,7 @@ impl Fixture {
             .collect()
     }
     fn request(&self, request: &Value) -> Value {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"));
+        let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"));
         c.args(["hc", "connect"]);
         self.configure(&mut c);
         c.stdin(Stdio::piped());
@@ -317,7 +317,7 @@ fn external_python_rpc_clis_match_native_stdout_and_document() {
         let n = Fixture::new();
         let p = Fixture::new();
         let native = n.run(name);
-        let mut c = Command::new(&python);
+        let mut c = herdr_theme::common::command(&python);
         c.args(["-X", "utf8"]).arg(scripts.join(script));
         p.configure(&mut c);
         let original = c.output().unwrap();

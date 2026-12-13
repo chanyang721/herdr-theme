@@ -1,10 +1,10 @@
 //! Native CLI argument tests and the extension-command convention. Every run uses an
 //! isolated home and PATH; no user service is contacted.
 use serde_json::Value;
-use std::{fs, process::Command};
+use std::fs;
 #[test]
 fn fixture_refuses_without_explicit_test_schema() {
-    let out = Command::new(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"))
+    let out = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"))
         .env_remove("HERDR_TEST_FIXTURE")
         .arg("hc")
         .arg("ls")
@@ -27,7 +27,7 @@ fn original_argparse_errors_help_and_precedence_keep_exact_bytes() {
             .iter()
             .map(|a| a.as_str().unwrap())
             .collect::<Vec<_>>();
-        let out = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+        let out = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
             .arg(command)
             .args(&args)
             .env("HOME", root.path())
@@ -70,7 +70,7 @@ fn unknown_commands_run_an_installed_extension_executable_or_fail_as_unknown() {
     fs::create_dir_all(&bin).unwrap();
     let theme = bin.join("herdr-theme");
     fs::copy(env!("CARGO_BIN_EXE_herdr-theme"), &theme).unwrap();
-    let missing = Command::new(&theme)
+    let missing = herdr_theme::common::command(&theme)
         .args(["demo-ext", "a"])
         .env("PATH", root.path().join("empty"))
         .output()
@@ -80,7 +80,7 @@ fn unknown_commands_run_an_installed_extension_executable_or_fail_as_unknown() {
     let ext = bin.join("herdr-theme-demo-ext");
     fs::write(&ext, "#!/bin/sh\nprintf '%s|' \"$@\"\nexit 7\n").unwrap();
     fs::set_permissions(&ext, fs::Permissions::from_mode(0o755)).unwrap();
-    let out = Command::new(&theme)
+    let out = herdr_theme::common::command(&theme)
         .args(["demo-ext", "a", "--b"])
         .env("PATH", root.path().join("empty"))
         .output()

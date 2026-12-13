@@ -1,6 +1,6 @@
 //! Frozen original argparse help, with only native command references translated.
 use serde_json::Value;
-use std::{fs, process::Command};
+use std::fs;
 
 #[test]
 fn original_help_options_descriptions_and_subcommands_are_preserved() {
@@ -8,7 +8,7 @@ fn original_help_options_descriptions_and_subcommands_are_preserved() {
     let home = tempfile::tempdir().unwrap();
     for (key, expected) in snapshots.as_object().unwrap() {
         let words = key.split_whitespace().collect::<Vec<_>>();
-        let out = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+        let out = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
             .args(&words)
             .arg("--help")
             .current_dir(home.path())

@@ -5,21 +5,19 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class IsolatedConsole {
-    public delegate bool Handler(uint kind);
-    public static Handler KeepAlive = kind => true;
-    [DllImport("kernel32.dll", SetLastError=true, EntryPoint="SetConsoleCtrlHandler")]
-    public static extern bool SetHandler(Handler callback, bool add);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern bool FreeConsole();
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern bool AttachConsole(uint pid);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern uint GetConsoleProcessList([Out] uint[] members, uint size);
     [DllImport("kernel32.dll", SetLastError=true, EntryPoint="SetConsoleCtrlHandler")]
     public static extern bool SetIgnore(IntPtr callback, bool ignore);
     [DllImport("kernel32.dll", SetLastError=true)]
     public static extern bool GenerateConsoleCtrlEvent(uint kind, uint group);
 }
 '@
-# This driver owns a new hidden console, so group zero contains only this test
-# driver, its worker and that worker's scratch children. Never attach to an
-# existing user/coordinator console or broadcast to another console.
-if (-not [IsolatedConsole]::SetIgnore([IntPtr]::Zero, $false)) { throw 'Cannot clear inherited Ctrl-C ignore flag' }
-if (-not [IsolatedConsole]::SetHandler([IsolatedConsole]::KeepAlive, $true)) { throw 'Cannot protect isolated test driver' }
+# The test worker has its own windowless console. Never signal the caller's console.
 $worker = [Diagnostics.Process]::new()
 $result = @{ signalSent = $false }
 $started = $false
@@ -31,7 +29,7 @@ try {
     }
     $worker.StartInfo.Arguments = $arguments -join ' '
     $worker.StartInfo.UseShellExecute = $false
-    $worker.StartInfo.CreateNoWindow = $false
+    $worker.StartInfo.CreateNoWindow = $true
     $worker.StartInfo.RedirectStandardOutput = $true
     $worker.StartInfo.RedirectStandardError = $true
     foreach ($property in $case.environment.PSObject.Properties) { $worker.StartInfo.EnvironmentVariables[$property.Name] = [string]$property.Value }
@@ -49,6 +47,14 @@ try {
     } else { [Threading.Thread]::Sleep(500) }
     if ($worker.HasExited) { throw 'Worker exited before its signal' }
     $result.pid = $worker.Id
+    [void][IsolatedConsole]::FreeConsole()
+    if (-not [IsolatedConsole]::AttachConsole($worker.Id)) { throw 'Cannot attach to the test worker' }
+    if (-not [IsolatedConsole]::SetIgnore([IntPtr]::Zero, $true)) { throw 'Cannot protect driver' }
+    $members = [uint32[]]::new(2)
+    $count = [IsolatedConsole]::GetConsoleProcessList($members, $members.Length)
+    if ($count -ne 2 -or $members -notcontains $PID -or $members -notcontains $worker.Id -or $worker.HasExited) {
+        throw 'Unexpected test console membership'
+    }
     # CTRL_C_EVENT, rather than CTRL_BREAK, matches Python KeyboardInterrupt.
     $result.signalSent = [IsolatedConsole]::GenerateConsoleCtrlEvent(0, 0)
     if (-not $result.signalSent) { throw "Cannot signal isolated console: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" }

@@ -52,7 +52,7 @@ pub fn run(invoked: &str, command: &str, args: &[String]) -> Result<()> {
     let Some(program) = find(invoked, beside.as_deref(), path.as_deref()) else {
         return Err(format!("unknown command: {command}").into());
     };
-    let mut child = std::process::Command::new(&program);
+    let mut child = crate::common::command(&program);
     child.args(args);
     #[cfg(unix)]
     {

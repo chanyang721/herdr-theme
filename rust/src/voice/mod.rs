@@ -25,7 +25,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -174,7 +174,7 @@ fn capture_streams(
     inherit_stderr: bool,
     binary_stdout: bool,
 ) -> Result<ProcessOutput> {
-    let mut child = Command::new(command)
+    let mut child = crate::common::command(command)
         .args(args)
         .stdin(Stdio::inherit())
         .stdout(if inherit_stdout {
@@ -347,7 +347,7 @@ pub fn alive(path: &Path) -> bool {
     }
 }
 pub fn launch(command: &str, args: &[&str]) -> Result<()> {
-    let mut cmd = Command::new(command);
+    let mut cmd = crate::common::command(command);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -374,7 +374,7 @@ pub fn self_launch(command: &str, args: &[&str]) -> Result<()> {
     launch(exe.to_str().ok_or("non-UTF8 executable path")?, &all)
 }
 pub fn self_launch_logged(command: &str, args: &[&str], stderr: &Path) -> Result<()> {
-    let mut cmd = Command::new(std::env::current_exe()?);
+    let mut cmd = crate::common::command(std::env::current_exe()?);
     cmd.arg(command)
         .args(args)
         .stdin(Stdio::null())

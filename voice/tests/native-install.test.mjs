@@ -37,7 +37,7 @@ fs.writeFileSync(db,JSON.stringify(state));
   fs.writeFileSync(path.join(sixfold,'voice-integration.json'),JSON.stringify({script:`${old}/focus_queue.py`}));
   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('HERDR_')&&!key.startsWith('FAKE_')));
   Object.assign(env,{PATH:`${fakebin}:/usr/bin:/bin`,FAKE_HERDR_DB:db});
-  const run=(...args)=>spawnSync(binary,['voice_install','--home',home,'--source',voice,...args],{env,encoding:'utf8',timeout:30000});
+  const run=(...args)=>spawnSync(binary,['voice_install','--home',home,'--source',voice,...args],{env,encoding:'utf8',timeout:30000,windowsHide:true});
   return {home,db,settings,sixfold,run,target:path.join(home,'.local/share/herdr-focus-queue/plugin')};
 }
 function ok(result){assert.equal(result.status,0,`${result.error||''}\n${result.stdout}\n${result.stderr}`);}

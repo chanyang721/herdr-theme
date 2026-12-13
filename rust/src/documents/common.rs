@@ -440,15 +440,7 @@ pub fn create_link(source: &Path, target: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut c = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(0x08000000);
-    }
-    c
-}
+pub use crate::common::command;
 pub fn checked(cmd: &mut Command) -> Result<Output> {
     let output = cmd.output()?;
     if !output.status.success() {

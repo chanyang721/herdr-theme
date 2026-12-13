@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Output,
 };
 struct Catalog {
     _temp: tempfile::TempDir,
@@ -152,7 +152,7 @@ impl Seed {
         self.app.join("data/sixfold/workspace-pins.local.json")
     }
     fn run(&self, ensure: bool) -> Output {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme"));
+        let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"));
         c.arg("seed_workspace_pins");
         if ensure {
             c.arg("--ensure-spaces");

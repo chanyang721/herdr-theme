@@ -7,7 +7,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 use unicode_normalization::UnicodeNormalization;
 struct Temp {
@@ -56,7 +55,7 @@ fn link(source: &Path, target: &Path) {
     std::os::unix::fs::symlink(source, target).unwrap();
 }
 fn native(config: &Path, space: &str, app: &Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+    herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
         .args(["resolve_doc_pins", "--config"])
         .arg(config)
         .args(["--space", space])

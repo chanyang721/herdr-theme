@@ -1,6 +1,6 @@
 //! End-to-end finally behavior through a refusing native fake app executable.
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf};
 fn exercise(original: bool) -> Vec<Value> {
     let mut receipts = vec![];
     for scenario in [
@@ -26,7 +26,7 @@ fn exercise(original: bool) -> Vec<Value> {
         .unwrap();
         let log = temp.path().join("calls.jsonl");
         let mut command = if original {
-            let mut c = Command::new(
+            let mut c = herdr_theme::common::command(
                 std::env::var_os("HERDR_THEME_ORACLE_PYTHON")
                     .expect("external original Python required"),
             );
@@ -42,7 +42,7 @@ fn exercise(original: bool) -> Vec<Value> {
             );
             c
         } else {
-            let mut c = Command::new(env!("CARGO_BIN_EXE_herdr-theme"));
+            let mut c = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"));
             c.arg("workspace");
             c
         };

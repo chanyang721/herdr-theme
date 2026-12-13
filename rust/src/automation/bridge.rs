@@ -181,7 +181,7 @@ mod unix {
         }
         if child == 0 {
             use std::os::unix::process::CommandExt;
-            let _ = std::process::Command::new(&binary)
+            let _ = crate::common::command(&binary)
                 .args([
                     "--session",
                     &session,

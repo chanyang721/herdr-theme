@@ -1,11 +1,8 @@
 //! CLI protocol errors must be distinguishable from runtime/install failures.
 use serde_json::Value;
-use std::{
-    fs,
-    process::{Command, Output},
-};
+use std::{fs, process::Output};
 fn invoke(args: &[&str], home: &std::path::Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+    herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
         .args(args)
         .env("HERDR_APP_HOME", home)
         .output()

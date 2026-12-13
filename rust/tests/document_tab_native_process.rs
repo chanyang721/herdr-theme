@@ -1,7 +1,7 @@
 //! Generated tab props pass through the actual JS router to the native CLI.
 use herdr_theme::documents::{common::*, install};
 use serde_json::{json, Value};
-use std::{fs, process::Command};
+use std::fs;
 #[test]
 fn newly_created_document_tab_commands_execute_the_real_native_program() {
     let temp = tempfile::tempdir().unwrap();
@@ -40,7 +40,7 @@ const resolver=helpers.invoke(helpers.helper(p,'resolver','resolve_doc_pins'),['
 const installer=helpers.invoke(helpers.helper(p,'installer','install_doc_tabs'),['--help']);
 console.log(JSON.stringify({resolver,installer}));
 "#;
-    let out = Command::new("node")
+    let out = herdr_theme::common::command("node")
         .args(["--input-type=module", "-e", script])
         .arg(source)
         .arg(&app)

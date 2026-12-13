@@ -1,11 +1,10 @@
 //! Exercise the public command, including its argument validation and routing.
 use serde_json::Value;
-use std::process::Command;
 
 #[test]
 fn remote_detail_request_cannot_return_local_counters() {
     let home = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+    let output = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
         .args([
             "pinned_system_metrics",
             "--machine",
@@ -30,7 +29,7 @@ fn remote_detail_request_cannot_return_local_counters() {
 #[cfg(target_os = "macos")]
 fn public_command_returns_live_details_without_a_preexisting_sample() {
     let home = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-theme"))
+    let output = herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme"))
         .args(["pinned_system_metrics", "--details"])
         .env("HERDR_APP_HOME", home.path())
         .output()

@@ -7,7 +7,6 @@ use std::{
     collections::VecDeque,
     fs,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 struct Temp {
@@ -402,7 +401,7 @@ fn test_cas_retry_rereads_concurrent_document_and_reports_focus() {
 }
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = herdr_theme::common::command("git")
         .arg("-C")
         .arg(cwd)
         .args(args)
@@ -722,7 +721,7 @@ fn test_a_linked_mods_folder_is_refused() {
     link(&outside, &home.join("mods"));
     #[cfg(windows)]
     {
-        let output = Command::new("cmd")
+        let output = herdr_theme::common::command("cmd")
             .args(["/c", "mklink", "/J"])
             .arg(home.join("mods"))
             .arg(&outside)

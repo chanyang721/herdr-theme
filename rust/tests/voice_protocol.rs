@@ -1,6 +1,6 @@
 //! Native SDK failure-boundary tests; every external tool is an explicit fixture.
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf};
 struct Fixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -30,7 +30,8 @@ impl Fixture {
         }
     }
     fn invoke(&self, action: &str, id: &str) -> (Value, std::process::Output) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"));
+        let mut command =
+            herdr_theme::common::command(env!("CARGO_BIN_EXE_herdr-theme-test-fixture"));
         command
             .args(["voice-contract", action, id])
             .env("HERDR_TEST_FIXTURE", &self.config)
