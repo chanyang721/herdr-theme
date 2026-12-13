@@ -25,9 +25,25 @@ const included=[...rust.match(/\n {8}include:\n((?: {10}.+\n)+)/)[1].matchAll(/ 
 const rows=[...list('os').flatMap(os=>list('lane').map(lane=>({os,lane}))),...included];
 const label=({os,lane})=>`${os}/${lane}`;
 const runnerOs=os=>os.startsWith('macos')?'macOS':os.startsWith('windows')?'Windows':'Linux';
-// Only the operators these workflows use; GitHub's `a && b || c` matches JavaScript's.
-const evaluate=(expression,context)=>new Function(...Object.keys(context),`return (${expression
-  .replace(/([!=])=/g,'$1==').replace(/\.cache-hit/g,"['cache-hit']")});`)(...Object.values(context));
+// Treat workflow text as data. Unknown expressions require an explicit test update.
+const evaluate=(expression,{matrix,runner,github,steps})=>{
+  switch(expression){
+    case 'matrix.os':return matrix.os;
+    case 'matrix.lane':return matrix.lane;
+    case 'steps.image.outputs.os':return steps.image.outputs.os;
+    case 'runner.arch':return runner.arch;
+    case 'steps.toolchain.outputs.cachekey':return steps.toolchain.outputs.cachekey;
+    case "matrix.lane == 'test' && ', test' || ''":return matrix.lane==='test'?', test':'';
+    case "matrix.os != 'macos-15-intel' || matrix.lane == 'test'":
+      return matrix.os!=='macos-15-intel'||matrix.lane==='test';
+    case "matrix.lane == 'standard'":return matrix.lane==='standard';
+    case "runner.os == 'macOS' && matrix.lane == 'standard'":
+      return runner.os==='macOS'&&matrix.lane==='standard';
+    case "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'":
+      return github.event_name==='push'&&github.ref==='refs/heads/main'&&steps.cache.outputs['cache-hit']!=='true';
+    default:assert.fail('Unknown workflow expression: '+expression);
+  }
+};
 const context=(row,{event='push',ref='refs/heads/main',hit=''}={})=>({
   matrix:row,runner:{os:runnerOs(row.os),arch:'X64'},github:{event_name:event,ref},
   steps:{cache:{outputs:{'cache-hit':hit}},image:{outputs:{os:'image'}},toolchain:{outputs:{cachekey:'tool'}}},
